@@ -37,7 +37,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     # Exact pin: the release job in pypi-publish.yml runs this same version.
-    "commitizen==4.19.4",
+    "commitizen==4.20.1",
     "deptry>=0.25.1",
     "pre-commit>=4.2.0",
     # Exact pin: ruff-action in the Validate workflow installs this version.
