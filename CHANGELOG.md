@@ -1,3 +1,10 @@
+## 3.0.1 (2026-11-29)
+
+### Fix
+
+- skip the history page for zones the orb repeats unchanged
+- read zone last activity times from the history page
+
 ## 3.0.0 (2026-11-24)
 
 ### BREAKING CHANGE
