@@ -34,14 +34,17 @@ uv run pre-commit install
 ```
 
 `uv sync` creates the `.venv` virtual environment (or updates it) and installs the package
-with the `dev` and `testing` dependency groups. `uv.lock` is not committed, so `uv sync`
-resolves dependencies from `pyproject.toml` and writes a local `uv.lock`. Releases newer than
-2 days are skipped (`exclude-newer = "2 days"` in `[tool.uv]`). To try a brand-new release of
-one package anyway:
+with the `dev` and `testing` dependency groups from the committed `uv.lock` file. Update the
+lock file intentionally after changing dependencies or choosing newer releases:
 
 ```bash
-uv lock --exclude-newer-package "NAME=0 days"
+uv lock
+uv sync --locked
 ```
+
+The resolver skips releases newer than 2 days by default (`exclude-newer = "2 days"` in
+`[tool.uv]`). To try a brand-new release of one package, use
+`uv lock --exclude-newer-package "NAME=0 days"` and review the resulting lockfile.
 
 `pre-commit install` installs the hooks from your `.venv`: ruff lint and format, YAML/TOML/JSON
 checks, a check that blocks commits straight to `master` (work on a branch), and a
