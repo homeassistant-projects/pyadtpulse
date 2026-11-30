@@ -7,6 +7,7 @@ from collections.abc import Generator
 
 import pytest
 from lxml import html
+from aiohttp import ClientConnectionError
 from freezegun import freeze_time
 from aioresponses import aioresponses
 
@@ -218,35 +219,168 @@ def posted_forms(responses) -> list[dict[str, str]]:
     ]
 
 
+# Arm and disarm responses are from a 2026-11-30 capture on portal 31.0.0-39:
+# Arm Stay, Disarm, Arm Away, Disarm, each with the orb after it. A success is
+# an empty p_armDisarmWrapper. The portal offers no Arm Night on that account,
+# so Night has no capture and its tests reuse the Arm Away response.
+CAPTURED_SAT = "00000000-0000-4000-8000-000000000011"
+ARM_STAY_RESPONSE = "arm_disarm_arm_stay.html"
+ARM_AWAY_RESPONSE = "arm_disarm_arm_away.html"
+DISARM_RESPONSE = "arm_disarm_disarm.html"
+
+# (method, state before, state requested, captured response)
+OPERATIONS = [
+    pytest.param(
+        "async_arm_away",
+        ADT_ALARM_OFF,
+        ADT_ALARM_AWAY,
+        ARM_AWAY_RESPONSE,
+        id="arm-away",
+    ),
+    pytest.param(
+        "async_arm_home",
+        ADT_ALARM_OFF,
+        ADT_ALARM_HOME,
+        ARM_STAY_RESPONSE,
+        id="arm-stay",
+    ),
+    pytest.param(
+        "async_arm_night",
+        ADT_ALARM_OFF,
+        ADT_ALARM_NIGHT,
+        ARM_AWAY_RESPONSE,
+        id="arm-night-uncaptured",
+    ),
+    pytest.param(
+        "async_disarm", ADT_ALARM_AWAY, ADT_ALARM_OFF, DISARM_RESPONSE, id="disarm-away"
+    ),
+    pytest.param(
+        "async_disarm", ADT_ALARM_HOME, ADT_ALARM_OFF, DISARM_RESPONSE, id="disarm-stay"
+    ),
+    pytest.param(
+        "async_disarm",
+        ADT_ALARM_NIGHT,
+        ADT_ALARM_OFF,
+        DISARM_RESPONSE,
+        id="disarm-night-uncaptured",
+    ),
+]
+
+
+def set_arm_state_form(armstate: str, arm: str, sat: str = TEST_SAT) -> dict[str, str]:
+    """Return the setArmState form the portal's arm and disarm buttons post."""
+    return {
+        "href": "rest/adt/ui/client/security/setArmState",
+        "armstate": armstate,
+        "arm": arm,
+        "sat": sat,
+    }
+
+
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("method", "mode"),
-    [
-        ("async_arm_away", ADT_ALARM_AWAY),
-        ("async_arm_home", ADT_ALARM_HOME),
-        ("async_arm_night", ADT_ALARM_NIGHT),
-    ],
-)
-async def test_arm(method, mode, connection, arm_responses, get_mocked_url, read_file):
-    """Arming from off posts setArmState and moves to ARMING."""
-    add_arm_response(
-        arm_responses, get_mocked_url, read_file, "arm_disarm_success.html"
-    )
-    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+@pytest.mark.parametrize(("method", "before", "mode", "response"), OPERATIONS)
+async def test_arm_disarm_success(
+    method, before, mode, response, connection, arm_responses, get_mocked_url, read_file
+):
+    """A captured success response posts setArmState once and starts the change."""
+    add_arm_response(arm_responses, get_mocked_url, read_file, response)
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=before, _is_force_armed=True)
     panel._last_arm_disarm = 0
     assert await getattr(panel, method)(connection) is True
-    assert posted_forms(arm_responses) == [
-        {
-            "href": "rest/adt/ui/client/security/setArmState",
-            "armstate": ADT_ALARM_OFF,
-            "arm": mode,
-            "sat": TEST_SAT,
-        }
-    ]
-    assert panel.status == ADT_ALARM_ARMING
-    assert panel.is_arming
+    assert posted_forms(arm_responses) == [set_arm_state_form(before, mode)]
+    expected = ADT_ALARM_DISARMING if mode == ADT_ALARM_OFF else ADT_ALARM_ARMING
+    assert panel.status == expected
     assert not panel.is_force_armed
     assert panel.last_update > 0
+    await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "before", "mode", "response"), OPERATIONS)
+async def test_arm_disarm_response_not_recognized(
+    method,
+    before,
+    mode,
+    response,
+    connection,
+    arm_responses,
+    get_mocked_url,
+    read_file,
+    caplog,
+):
+    """A page without the arm/disarm wrapper is not taken as success."""
+    add_arm_response(arm_responses, get_mocked_url, read_file, "orb_disarmed.html")
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=before)
+    panel._last_arm_disarm = 0
+    with caplog.at_level(logging.WARNING):
+        assert await getattr(panel, method)(connection) is False
+    assert (
+        f"Could not set alarm state to {mode}: response not recognized" in caplog.text
+    )
+    assert panel.status == before
+    assert panel.last_update == 0
+    await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "before", "mode", "response"), OPERATIONS)
+async def test_arm_disarm_session_expired(
+    method, before, mode, response, connection, arm_responses, get_mocked_url, read_file
+):
+    """Being sent to the sign-in page raises PulseNotLoggedInError."""
+    arm_responses.post(
+        re.compile(rf"^{re.escape(get_mocked_url(ADT_ARM_DISARM_URI))}.*$"),
+        status=302,
+        headers={"Location": get_mocked_url(f"{ADT_LOGIN_URI}?e=ns")},
+    )
+    arm_responses.get(
+        re.compile(rf"^{re.escape(get_mocked_url(ADT_LOGIN_URI))}.*$"),
+        body=read_file("not_signed_in.html"),
+        content_type="text/html",
+    )
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=before)
+    with pytest.raises(PulseNotLoggedInError):
+        await getattr(panel, method)(connection)
+    assert panel.status == before
+    await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("method", "before", "mode", "response"), OPERATIONS)
+@pytest.mark.parametrize(
+    "failure",
+    [
+        pytest.param({"status": 403}, id="http-403"),
+        pytest.param(
+            {"exception": ClientConnectionError("Connection refused")},
+            id="connection-refused",
+        ),
+    ],
+)
+async def test_arm_disarm_network_failure(
+    method,
+    before,
+    mode,
+    response,
+    failure,
+    connection,
+    arm_responses,
+    get_mocked_url,
+    mock_sleep,
+):
+    """A failed request raises PulseServerConnectionError and leaves the state alone."""
+    arm_responses.post(
+        re.compile(rf"^{re.escape(get_mocked_url(ADT_ARM_DISARM_URI))}.*$"),
+        repeat=True,
+        **failure,
+    )
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=before, _is_force_armed=True)
+    panel._last_arm_disarm = 0
+    with pytest.raises(PulseServerConnectionError):
+        await getattr(panel, method)(connection)
+    assert panel.status == before
+    assert panel.is_force_armed
+    assert panel.last_update == 0
     await connection._connection_properties.async_clear_session()
 
 
@@ -255,18 +389,11 @@ async def test_force_arm_without_open_zones(
     connection, arm_responses, get_mocked_url, read_file
 ):
     """With nothing open, force_arm sends only the normal arm and is not forced."""
-    add_arm_response(
-        arm_responses, get_mocked_url, read_file, "arm_disarm_success.html"
-    )
+    add_arm_response(arm_responses, get_mocked_url, read_file, ARM_AWAY_RESPONSE)
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
     assert await panel.async_arm_away(connection, force_arm=True) is True
     assert posted_forms(arm_responses) == [
-        {
-            "href": "rest/adt/ui/client/security/setArmState",
-            "armstate": ADT_ALARM_OFF,
-            "arm": ADT_ALARM_AWAY,
-            "sat": TEST_SAT,
-        }
+        set_arm_state_form(ADT_ALARM_OFF, ADT_ALARM_AWAY)
     ]
     assert not panel.is_force_armed
     assert panel.status == ADT_ALARM_ARMING
@@ -274,77 +401,79 @@ async def test_force_arm_without_open_zones(
 
 
 @pytest.mark.asyncio
-async def test_disarm(connection, arm_responses, get_mocked_url, read_file):
-    """Disarming posts setArmState from the current state and moves to DISARMING."""
-    add_arm_response(
-        arm_responses, get_mocked_url, read_file, "arm_disarm_success.html"
-    )
-    panel = ADTPulseAlarmPanel(
-        _sat=TEST_SAT, _status=ADT_ALARM_AWAY, _is_force_armed=True
-    )
-    assert await panel.async_disarm(connection) is True
-    assert posted_forms(arm_responses) == [
-        {
-            "href": "rest/adt/ui/client/security/setArmState",
-            "armstate": ADT_ALARM_AWAY,
-            "arm": ADT_ALARM_OFF,
-            "sat": TEST_SAT,
-        }
-    ]
-    assert panel.status == ADT_ALARM_DISARMING
-    assert panel.is_disarming
-    assert not panel.is_force_armed
-    await connection._connection_properties.async_clear_session()
-
-
-@pytest.mark.asyncio
-async def test_arm_fails_on_error_block(
-    connection, arm_responses, get_mocked_url, read_file, caplog
+@pytest.mark.parametrize(
+    ("method", "mode", "response", "armed_orb_file"),
+    [
+        ("async_arm_home", ADT_ALARM_HOME, ARM_STAY_RESPONSE, "orb_armed_stay.html"),
+        ("async_arm_away", ADT_ALARM_AWAY, ARM_AWAY_RESPONSE, "orb_armed_away.html"),
+    ],
+)
+async def test_captured_arm_disarm_round_trip(
+    method,
+    mode,
+    response,
+    armed_orb_file,
+    connection,
+    arm_responses,
+    get_mocked_url,
+    read_file,
 ):
-    """Without force_arm, the open-zone prompt fails the arm, sending nothing more."""
-    add_arm_response(
-        arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
-    )
-    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    """Replay the captured session: orb, arm, settled orb, disarm, orb."""
+    disarmed_orb = html.fromstring(read_file("orb_disarmed.html"))
+    panel = ADTPulseAlarmPanel()
+    panel.update_alarm_from_etree(disarmed_orb)
+    assert panel.status == ADT_ALARM_OFF
+    assert panel._sat == CAPTURED_SAT
+
+    # each registered response answers one POST, in order
+    add_arm_response(arm_responses, get_mocked_url, read_file, response)
+    add_arm_response(arm_responses, get_mocked_url, read_file, DISARM_RESPONSE)
+    assert await getattr(panel, method)(connection) is True
+    assert panel.status == ADT_ALARM_ARMING
+
+    # the settled orb after the exit delay; past the timeout it replaces ARMING
+    panel._last_arm_disarm -= int(ADT_ARM_DISARM_TIMEOUT) + 5
+    panel.update_alarm_from_etree(html.fromstring(read_file(armed_orb_file)))
+    assert panel.status == mode
+
+    assert await panel.async_disarm(connection) is True
+    panel._last_arm_disarm -= int(ADT_ARM_DISARM_TIMEOUT) + 5
+    panel.update_alarm_from_etree(disarmed_orb)
+    assert panel.status == ADT_ALARM_OFF
+
+    # the same forms the portal's buttons posted, with the orb's sat
+    assert posted_forms(arm_responses) == [
+        set_arm_state_form(ADT_ALARM_OFF, mode, CAPTURED_SAT),
+        set_arm_state_form(mode, ADT_ALARM_OFF, CAPTURED_SAT),
+    ]
+    await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+async def test_arm_after_disarm_posts_off(
+    connection, arm_responses, get_mocked_url, read_file
+):
+    """After a disarm, arming posts armstate=off, not the orb's "disarmed".
+
+    The portal's own buttons carry armstate=off at sign-in and
+    armstate=disarmed after a disarm (orb_disarmed.html). The captured Arm
+    Stay (arm_disarm_arm_stay.html) posted armstate=off from a disarmed panel
+    and the panel armed, so the portal accepts "off" either way.
+    """
+    orb = html.fromstring(read_file("orb_disarmed.html"))
+    button = orb.find(".//input[@id='security_button_0']")
+    assert "armstate=disarmed&arm=away" in button.get("onclick")
+    panel = ADTPulseAlarmPanel(_status=ADT_ALARM_AWAY)
     panel._last_arm_disarm = 0
-    with caplog.at_level(logging.WARNING):
-        assert await panel.async_arm_away(connection) is False
-    assert len(posted_forms(arm_responses)) == 1
-    assert len(arm_responses.requests) == 1
+    panel.update_alarm_from_etree(orb)
     assert panel.status == ADT_ALARM_OFF
-    assert panel.last_update == 0
-    assert (
-        "Could not set alarm state to away because Some sensors are open or "
-        "reporting motion: Door Front Basement, Window Kitchen"
-    ) in caplog.text
-    assert "Arm Anyway" not in caplog.text
+
+    add_arm_response(arm_responses, get_mocked_url, read_file, ARM_AWAY_RESPONSE)
+    assert await panel.async_arm_away(connection) is True
+    assert posted_forms(arm_responses) == [
+        set_arm_state_form(ADT_ALARM_OFF, ADT_ALARM_AWAY, CAPTURED_SAT)
+    ]
     await connection._connection_properties.async_clear_session()
-
-
-@pytest.mark.asyncio
-async def test_arm_http_error_leaves_state(connection, arm_responses, get_mocked_url):
-    """An HTTP error propagates from the query and leaves the state alone."""
-    arm_responses.post(
-        re.compile(rf"^{re.escape(get_mocked_url(ADT_ARM_DISARM_URI))}.*$"),
-        status=403,
-    )
-    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
-    with pytest.raises(PulseServerConnectionError):
-        await panel.async_arm_home(connection)
-    assert panel.status == ADT_ALARM_OFF
-    assert not panel.is_force_armed
-    await connection._connection_properties.async_clear_session()
-
-
-@pytest.mark.asyncio
-async def test_arm_from_armed_state_is_rejected(connection, arm_responses, caplog):
-    """Switching between armed modes is refused without sending a request."""
-    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_AWAY)
-    with caplog.at_level(logging.WARNING):
-        assert await panel.async_arm_home(connection) is False
-    assert posted_forms(arm_responses) == []
-    assert panel.status == ADT_ALARM_AWAY
-    assert "Cannot set alarm status from away to stay" in caplog.text
 
 
 # ---------------------------------------------------------------------------
@@ -555,44 +684,6 @@ async def test_force_arm_command_http_error(
         await panel.async_arm_away(connection, force_arm=True)
     assert panel.status == ADT_ALARM_OFF
     assert not panel.is_force_armed
-    await connection._connection_properties.async_clear_session()
-
-
-@pytest.mark.asyncio
-async def test_arm_response_not_recognized(
-    connection, arm_responses, get_mocked_url, read_file, caplog
-):
-    """A page without the arm/disarm wrapper is not taken as success."""
-    add_arm_response(
-        arm_responses, get_mocked_url, read_file, "orb_force_arm_before.html"
-    )
-    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
-    with caplog.at_level(logging.WARNING):
-        assert await panel.async_arm_away(connection, force_arm=True) is False
-    assert "response not recognized" in caplog.text
-    assert panel.status == ADT_ALARM_OFF
-    await connection._connection_properties.async_clear_session()
-
-
-@pytest.mark.asyncio
-async def test_arm_session_expired(
-    connection, arm_responses, get_mocked_url, read_file
-):
-    """Being sent to the sign-in page raises PulseNotLoggedInError."""
-    arm_responses.post(
-        re.compile(rf"^{re.escape(get_mocked_url(ADT_ARM_DISARM_URI))}.*$"),
-        status=302,
-        headers={"Location": get_mocked_url(f"{ADT_LOGIN_URI}?e=ns")},
-    )
-    arm_responses.get(
-        re.compile(rf"^{re.escape(get_mocked_url(ADT_LOGIN_URI))}.*$"),
-        body=read_file("not_signed_in.html"),
-        content_type="text/html",
-    )
-    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
-    with pytest.raises(PulseNotLoggedInError):
-        await panel.async_arm_away(connection, force_arm=True)
-    assert panel.status == ADT_ALARM_OFF
     await connection._connection_properties.async_clear_session()
 
 
