@@ -209,6 +209,32 @@ async def test_login(
 
 
 @pytest.mark.asyncio
+async def test_fixture_account_data_is_parsed(
+    adt_pulse_instance: tuple[PyADTPulseAsync, Any],
+):
+    """Verify representative values from the captured account responses."""
+    p, _response = adt_pulse_instance
+
+    gateway = p.site.gateway
+    assert gateway.is_online
+    assert gateway.manufacturer == "ADT Pulse Gateway"
+    assert gateway.model == "PGZNG1"
+    assert str(gateway.broadband_lan_ip_address) == "192.168.1.31"
+    assert gateway.broadband_lan_mac == "a4:11:62:35:07:96"
+
+    alarm_panel = p.site.alarm_control_panel
+    assert alarm_panel.is_disarmed
+
+    zones = p.site.zones_as_dict
+    assert zones[10].name == "Garage Door"
+    assert zones[10].state == "OK"
+    assert zones[11].name == "Patio Door"
+    assert zones[11].state == "OK"
+    assert zones[17].name == "Basement Smoke"
+    assert zones[17].state == "OK"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "test_type",
     (
