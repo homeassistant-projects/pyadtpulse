@@ -144,6 +144,20 @@ class PulseMFARequiredError(PulseLoginException):
         self.challenge = challenge
 
 
+class PulseArmError(Exception):
+    """
+    Pulse or the security panel refused an arm command.
+
+    reason holds ADT's own text, for example "Unable to arm or disarm. The
+    Security Panel is not configured to bypass open zones automatically."
+    """
+
+    def __init__(self, reason: str):
+        """Initialize Pulse arm error exception."""
+        super().__init__(reason)
+        self.reason = reason
+
+
 class PulseNotLoggedInError(PulseConnectionError):
     """
     Exception to indicate that the application code is not logged in.
