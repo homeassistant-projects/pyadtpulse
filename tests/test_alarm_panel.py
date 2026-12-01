@@ -705,7 +705,12 @@ async def test_arm_lands_on_sign_out_page(
 async def test_force_arm_keeps_status_an_update_set(
     connection, arm_responses, get_mocked_url, read_file, fast_force_arm, monkeypatch
 ):
-    """An orb update during the watch that saw the panel armed isn't undone."""
+    """
+    A watch read older than a background orb update doesn't undo it.
+
+    The background poll applies a newer orb (the panel armed, then disarmed
+    again) while the watch's own read still shows it armed.
+    """
     add_arm_response(
         arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
     )
@@ -724,9 +729,13 @@ async def test_force_arm_keeps_status_an_update_set(
     async def background_update_while_watching(*args, **kwargs):
         nonlocal calls
         calls += 1
+        orb = await read_orb(*args, **kwargs)
         if calls == 2:
-            panel._status = ADT_ALARM_AWAY  # what the background poll would do
-        return await read_orb(*args, **kwargs)
+            # what the background poll applies meanwhile: disarmed again
+            panel.update_alarm_from_etree(
+                html.fromstring(read_file("orb_force_arm_arming.html"))
+            )
+        return orb
 
     monkeypatch.setattr(
         ADTPulseAlarmPanel,
@@ -734,8 +743,8 @@ async def test_force_arm_keeps_status_an_update_set(
         staticmethod(background_update_while_watching),
     )
     assert await panel.async_arm_away(connection, force_arm=True) is True
-    assert panel.status == ADT_ALARM_AWAY
-    assert panel.is_force_armed
+    assert panel.status == ADT_ALARM_OFF
+    assert not panel.is_force_armed
     await connection._connection_properties.async_clear_session()
 
 
@@ -793,4 +802,48 @@ async def test_force_arm_long_refusal_is_cut_short(
     with pytest.raises(PulseArmError) as exc_info:
         await panel.async_arm_away(connection, force_arm=True)
     assert len(str(exc_info.value)) <= alarm_panel.MAX_REASON_LENGTH
+    await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", ["", "<html><body>Maintenance</body></html>"])
+async def test_force_arm_orb_without_status_is_unreadable(
+    body, connection, arm_responses, get_mocked_url, read_file, fast_force_arm
+):
+    """An empty page, or one that isn't the orb, can't be the baseline."""
+    add_arm_response(
+        arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
+    )
+    add_arm_anyway_response(
+        arm_responses, get_mocked_url, read_file("force_arm_command.html")
+    )
+    add_orb_responses(arm_responses, get_mocked_url, [body])
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    with pytest.raises(PulseArmError, match="Could not read the panel state"):
+        await panel.async_arm_away(connection, force_arm=True)
+    assert arm_anyway_forms(arm_responses) == []
+    await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+async def test_force_arm_other_armed_mode_is_not_success(
+    connection, arm_responses, get_mocked_url, read_file, fast_force_arm
+):
+    """An orb armed in another mode than asked isn't taken as this arm working."""
+    add_arm_response(
+        arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
+    )
+    add_arm_anyway_response(
+        arm_responses, get_mocked_url, read_file("force_arm_command.html")
+    )
+    armed_stay = armed_orb(read_file).replace("Armed Away.", "Armed Stay.")
+    add_orb_responses(
+        arm_responses,
+        get_mocked_url,
+        [read_file("orb_force_arm_before.html"), armed_stay],
+    )
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    assert await panel.async_arm_away(connection, force_arm=True) is True
+    # not applied as stay; still waiting on the panel
+    assert panel.status == ADT_ALARM_ARMING
     await connection._connection_properties.async_clear_session()

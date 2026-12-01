@@ -7,7 +7,7 @@ from time import time, monotonic
 from dataclasses import field, dataclass
 from urllib.parse import unquote, parse_qsl
 
-from lxml import html
+from lxml import html, etree
 from yarl import URL
 from typeguard import typechecked
 
@@ -108,6 +108,9 @@ class ADTPulseAlarmPanel:
     """ADT Alarm Panel information."""
 
     model: str = "Unknown"
+    # how many orb or summary pages have updated the status: a command that
+    # waits on the panel checks it to tell whether a newer page came in
+    _status_updates: int = field(default=0, repr=False, compare=False)
     _sat: str = ""
     _status: str = "Unknown"
     manufacturer: str = "ADT"
@@ -261,7 +264,7 @@ class ADTPulseAlarmPanel:
         if ADT_ALARM_OFF not in (self._status, mode):
             LOG.warning("Cannot set alarm status from %s to %s", self._status, mode)
             return False
-        start_status = self._status
+        start_updates = self._status_updates
         params = {
             "href": "rest/adt/ui/client/security/setArmState",
             "armstate": self._status,  # existing state
@@ -307,12 +310,13 @@ class ADTPulseAlarmPanel:
                 )
                 return False
             LOG.info("Arming %s anyway: %s", mode, error_text)
-            await self._async_arm_anyway(connection, mode, *arm_anyway)
+            await self._async_arm_anyway(connection, mode, *arm_anyway, start_updates)
             forced = True
-        self._is_force_armed = forced
+        if self._status_updates == start_updates or self._status == mode:
+            self._is_force_armed = forced
         # an orb update while Arm Anyway was watched may already have moved the
         # status on; don't step it back to arming
-        if self._status == start_status:
+        if self._status_updates == start_updates:
             if mode == ADT_ALARM_OFF:
                 self._status = ADT_ALARM_DISARMING
             else:
@@ -360,7 +364,15 @@ class ADTPulseAlarmPanel:
         if is_signed_out_url(url):
             LOG.warning("Could not read the orb: not signed in")
             raise PulseNotLoggedInError()
-        return make_etree(code, text, url, level, error_message)
+        try:
+            tree = make_etree(code, text, url, level, error_message)
+        except etree.ParserError:
+            tree = None
+        if tree is None or tree.find(".//span[@id='spanOrbStatusText']") is None:
+            # empty, or some other page: nothing to compare a refusal against
+            LOG.log(level, "%s: no orb status in the response", error_message)
+            return None
+        return tree
 
     async def _async_arm_anyway(
         self,
@@ -368,6 +380,7 @@ class ADTPulseAlarmPanel:
         mode: str,
         uri: str,
         fields: dict[str, str],
+        start_updates: int,
     ) -> None:
         """
         Send Arm Anyway, then watch the orb until the panel refuses or arms.
@@ -418,8 +431,11 @@ class ADTPulseAlarmPanel:
                 continue
             if _orb_status_text(orb).startswith(f"Armed {mode.capitalize()}"):
                 # the panel armed: show it now rather than arming until the
-                # next orb update, which may not come for a while
-                self.update_alarm_from_etree(orb)
+                # next orb update, which may not come for a while. Unless an
+                # orb update since has moved the status on: this read may be
+                # older than it.
+                if self._status_updates == start_updates:
+                    self.update_alarm_from_etree(orb)
                 return
             error = _orb_error(orb)
             if error is not None and error != baseline:
@@ -499,6 +515,7 @@ class ADTPulseAlarmPanel:
             None: This function does not return anything.
 
         """
+        self._status_updates += 1
         LOG.debug("Updating alarm status")
         value = summary_html_etree.find(
             path=".//span[@class='p_boldNormalTextLarge']",
