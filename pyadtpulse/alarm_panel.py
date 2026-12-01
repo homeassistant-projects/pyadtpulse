@@ -416,12 +416,15 @@ class ADTPulseAlarmPanel:
             )
             if orb is None:
                 continue
+            if _orb_status_text(orb).startswith(f"Armed {mode.capitalize()}"):
+                # the panel armed: show it now rather than arming until the
+                # next orb update, which may not come for a while
+                self.update_alarm_from_etree(orb)
+                return
             error = _orb_error(orb)
             if error is not None and error != baseline:
                 LOG.warning("Panel refused to arm %s anyway: %s", mode, error[1])
                 raise PulseArmError(error[1])
-            if _orb_status_text(orb).startswith(f"Armed {mode.capitalize()}"):
-                return
         LOG.debug("No refusal seen %ss after arming anyway", FORCE_ARM_CONFIRM_TIMEOUT)
 
     @typechecked

@@ -483,7 +483,8 @@ async def test_force_arm_ignores_stale_orb_error(
     assert await panel.async_arm_away(connection, force_arm=True) is True
     assert len(arm_anyway_forms(arm_responses)) == 1
     assert panel.is_force_armed
-    assert panel.status == ADT_ALARM_ARMING
+    # the armed orb is applied, not overwritten with arming
+    assert panel.status == ADT_ALARM_AWAY
     await connection._connection_properties.async_clear_session()
 
 
@@ -735,4 +736,32 @@ async def test_force_arm_keeps_status_an_update_set(
     assert await panel.async_arm_away(connection, force_arm=True) is True
     assert panel.status == ADT_ALARM_AWAY
     assert panel.is_force_armed
+    await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+async def test_force_arm_armed_wins_over_a_new_error(
+    connection, arm_responses, get_mocked_url, read_file, fast_force_arm
+):
+    """An orb that shows the panel armed is a success, whatever its error div says."""
+    add_arm_response(
+        arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
+    )
+    add_arm_anyway_response(
+        arm_responses, get_mocked_url, read_file("force_arm_command.html")
+    )
+    refused = read_file("orb_force_arm_refused.html")
+    assert '<span id="spanOrbStatusText">Disarmed.</span>' in refused
+    armed_with_error = refused.replace(
+        '<span id="spanOrbStatusText">Disarmed.</span>',
+        '<span id="spanOrbStatusText">Armed Away.</span>',
+    )
+    add_orb_responses(
+        arm_responses,
+        get_mocked_url,
+        [read_file("orb_force_arm_before.html"), armed_with_error],
+    )
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    assert await panel.async_arm_away(connection, force_arm=True) is True
+    assert panel.status == ADT_ALARM_AWAY
     await connection._connection_properties.async_clear_session()
