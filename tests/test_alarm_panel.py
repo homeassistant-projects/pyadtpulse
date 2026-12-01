@@ -476,6 +476,41 @@ async def test_arm_after_disarm_posts_off(
     await connection._connection_properties.async_clear_session()
 
 
+@pytest.mark.asyncio
+async def test_arm_fails_on_error_block(
+    connection, arm_responses, get_mocked_url, read_file, caplog
+):
+    """Without force_arm, the open-zone prompt fails the arm, sending nothing more."""
+    add_arm_response(
+        arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
+    )
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    panel._last_arm_disarm = 0
+    with caplog.at_level(logging.WARNING):
+        assert await panel.async_arm_away(connection) is False
+    assert len(posted_forms(arm_responses)) == 1
+    assert len(arm_responses.requests) == 1
+    assert panel.status == ADT_ALARM_OFF
+    assert panel.last_update == 0
+    assert (
+        "Could not set alarm state to away because Some sensors are open or "
+        "reporting motion: Door Front Basement, Window Kitchen"
+    ) in caplog.text
+    assert "Arm Anyway" not in caplog.text
+    await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+async def test_arm_from_armed_state_is_rejected(connection, arm_responses, caplog):
+    """Switching between armed modes is refused without sending a request."""
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_AWAY)
+    with caplog.at_level(logging.WARNING):
+        assert await panel.async_arm_home(connection) is False
+    assert posted_forms(arm_responses) == []
+    assert panel.status == ADT_ALARM_AWAY
+    assert "Cannot set alarm status from away to stay" in caplog.text
+
+
 # ---------------------------------------------------------------------------
 # force arm: normal arm, then Arm Anyway, then watch the orb
 #
