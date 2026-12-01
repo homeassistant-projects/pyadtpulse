@@ -317,7 +317,8 @@ class ADTPulseAlarmPanel:
             self._is_force_armed = forced
         # an orb update while Arm Anyway was watched may already have moved the
         # status on; don't step it back to arming. (If the panel armed and
-        # disarmed again meanwhile, the arming written here times out.)
+        # disarmed again meanwhile, the arming written here lasts until the
+        # next orb update, which may be a while.)
         if self._status == start_status:
             if mode == ADT_ALARM_OFF:
                 self._status = ADT_ALARM_DISARMING
