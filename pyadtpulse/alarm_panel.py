@@ -108,9 +108,9 @@ class ADTPulseAlarmPanel:
     """ADT Alarm Panel information."""
 
     model: str = "Unknown"
-    # how many orb or summary pages have updated the status: a command that
-    # waits on the panel checks it to tell whether a newer page came in
-    _status_updates: int = field(default=0, repr=False, compare=False)
+    # how many times an orb or summary page changed the status: a command
+    # that waits on the panel checks it to tell whether a newer page did
+    _status_changes: int = field(default=0, init=False, repr=False, compare=False)
     _sat: str = ""
     _status: str = "Unknown"
     manufacturer: str = "ADT"
@@ -265,7 +265,7 @@ class ADTPulseAlarmPanel:
             LOG.warning("Cannot set alarm status from %s to %s", self._status, mode)
             return False
         start_status = self._status
-        start_updates = self._status_updates
+        start_changes = self._status_changes
         params = {
             "href": "rest/adt/ui/client/security/setArmState",
             "armstate": self._status,  # existing state
@@ -311,7 +311,7 @@ class ADTPulseAlarmPanel:
                 )
                 return False
             LOG.info("Arming %s anyway: %s", mode, error_text)
-            await self._async_arm_anyway(connection, mode, *arm_anyway, start_updates)
+            await self._async_arm_anyway(connection, mode, *arm_anyway, start_changes)
             forced = True
         if self._status in (start_status, mode):
             self._is_force_armed = forced
@@ -386,7 +386,7 @@ class ADTPulseAlarmPanel:
         mode: str,
         uri: str,
         fields: dict[str, str],
-        start_updates: int,
+        start_changes: int,
     ) -> None:
         """
         Send Arm Anyway, then watch the orb until the panel refuses or arms.
@@ -408,7 +408,9 @@ class ADTPulseAlarmPanel:
             logging.WARNING,
             "Could not read the orb before arming anyway",
         )
-        if before is None:
+        if before is None or before.find(".//div[@id='__error_div__']") is None:
+            # without the error div (an offline gateway's orb has none) a
+            # refusal can't be seen at all
             raise PulseArmError(
                 f"Could not read the panel state, so did not arm {mode} anyway"
             )
@@ -440,7 +442,7 @@ class ADTPulseAlarmPanel:
                 # next orb update, which may not come for a while. Unless an
                 # orb update since has moved the status on: this read may be
                 # older than it.
-                if self._status_updates == start_updates:
+                if self._status_changes == start_changes:
                     self.update_alarm_from_etree(orb)
                 return
             error = _orb_error(orb)
@@ -521,7 +523,13 @@ class ADTPulseAlarmPanel:
             None: This function does not return anything.
 
         """
-        self._status_updates += 1
+        old_status = self._status
+        self._update_alarm_from_etree(summary_html_etree)
+        if self._status != old_status:
+            self._status_changes += 1
+
+    def _update_alarm_from_etree(self, summary_html_etree: html.HtmlElement) -> None:
+        """Set the status from a parsed orb or summary page."""
         LOG.debug("Updating alarm status")
         value = summary_html_etree.find(
             path=".//span[@class='p_boldNormalTextLarge']",

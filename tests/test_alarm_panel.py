@@ -731,7 +731,9 @@ async def test_force_arm_keeps_status_an_update_set(
         calls += 1
         orb = await read_orb(*args, **kwargs)
         if calls == 2:
-            # what the background poll applies meanwhile: disarmed again
+            # what the background poll applies meanwhile: armed, then
+            # disarmed again
+            panel.update_alarm_from_etree(html.fromstring(armed_orb(read_file)))
             panel.update_alarm_from_etree(
                 html.fromstring(read_file("orb_force_arm_arming.html"))
             )
@@ -879,12 +881,16 @@ async def test_force_arm_other_armed_mode_is_not_success(
     add_orb_responses(
         arm_responses,
         get_mocked_url,
-        [read_file("orb_force_arm_before.html"), armed_stay],
+        [
+            read_file("orb_force_arm_before.html"),
+            armed_stay,
+            read_file("orb_force_arm_refused.html"),
+        ],
     )
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
-    assert await panel.async_arm_away(connection, force_arm=True) is True
-    # not applied as stay; still waiting on the panel
-    assert panel.status == ADT_ALARM_ARMING
+    # the watch goes on past the Armed Stay orb and sees the refusal
+    with pytest.raises(PulseArmError, match="not configured to bypass"):
+        await panel.async_arm_away(connection, force_arm=True)
     await connection._connection_properties.async_clear_session()
 
 
@@ -919,4 +925,74 @@ async def test_blank_arm_response_is_not_success(
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
     assert await panel.async_arm_away(connection) is False
     assert panel.status == ADT_ALARM_OFF
+    await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+async def test_force_arm_not_sent_with_gateway_offline(
+    connection, arm_responses, get_mocked_url, read_file, fast_force_arm
+):
+    """An offline gateway's orb has no error div to watch, so nothing is sent."""
+    add_arm_response(
+        arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
+    )
+    add_arm_anyway_response(
+        arm_responses, get_mocked_url, read_file("force_arm_command.html")
+    )
+    add_orb_responses(
+        arm_responses, get_mocked_url, [read_file("orb_gateway_offline.html")]
+    )
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    with pytest.raises(PulseArmError, match="Could not read the panel state"):
+        await panel.async_arm_away(connection, force_arm=True)
+    assert arm_anyway_forms(arm_responses) == []
+    await connection._connection_properties.async_clear_session()
+
+
+def test_positional_constructor_unchanged():
+    """The panel takes model, sat and status positionally, as before."""
+    panel = ADTPulseAlarmPanel("Safewatch", TEST_SAT, ADT_ALARM_OFF)
+    assert (panel.model, panel._sat, panel.status) == (
+        "Safewatch",
+        TEST_SAT,
+        ADT_ALARM_OFF,
+    )
+
+
+@pytest.mark.asyncio
+async def test_force_arm_watch_applies_armed_after_same_state_refresh(
+    connection, arm_responses, get_mocked_url, read_file, fast_force_arm, monkeypatch
+):
+    """A refresh that changed nothing doesn't stop the watch's armed read applying."""
+    add_arm_response(
+        arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
+    )
+    add_arm_anyway_response(
+        arm_responses, get_mocked_url, read_file("force_arm_command.html")
+    )
+    add_orb_responses(
+        arm_responses,
+        get_mocked_url,
+        [read_file("orb_force_arm_before.html"), armed_orb(read_file)],
+    )
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    read_orb = ADTPulseAlarmPanel._async_read_orb
+    calls = 0
+
+    async def same_state_refresh_while_watching(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            panel.update_alarm_from_etree(
+                html.fromstring(read_file("orb_force_arm_arming.html"))
+            )
+        return await read_orb(*args, **kwargs)
+
+    monkeypatch.setattr(
+        ADTPulseAlarmPanel,
+        "_async_read_orb",
+        staticmethod(same_state_refresh_while_watching),
+    )
+    assert await panel.async_arm_away(connection, force_arm=True) is True
+    assert panel.status == ADT_ALARM_AWAY
     await connection._connection_properties.async_clear_session()
