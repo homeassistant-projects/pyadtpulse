@@ -847,3 +847,37 @@ async def test_force_arm_other_armed_mode_is_not_success(
     # not applied as stay; still waiting on the panel
     assert panel.status == ADT_ALARM_ARMING
     await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+async def test_force_arm_blank_answer_is_a_refusal(
+    connection, arm_responses, get_mocked_url, read_file, fast_force_arm
+):
+    """A whitespace-only Arm Anyway answer raises PulseArmError, not ParserError."""
+    add_arm_response(
+        arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
+    )
+    add_arm_anyway_response(arm_responses, get_mocked_url, "  \n ")
+    add_orb_responses(
+        arm_responses, get_mocked_url, [read_file("orb_force_arm_before.html")]
+    )
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    with pytest.raises(PulseArmError, match="refused to arm away anyway"):
+        await panel.async_arm_away(connection, force_arm=True)
+    await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+async def test_blank_arm_response_is_not_success(
+    connection, arm_responses, get_mocked_url
+):
+    """A blank answer to the normal arm fails it instead of raising ParserError."""
+    arm_responses.post(
+        re.compile(rf"^{re.escape(get_mocked_url(ADT_ARM_DISARM_URI))}.*$"),
+        body=" ",
+        content_type="text/html",
+    )
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    assert await panel.async_arm_away(connection) is False
+    assert panel.status == ADT_ALARM_OFF
+    await connection._connection_properties.async_clear_session()

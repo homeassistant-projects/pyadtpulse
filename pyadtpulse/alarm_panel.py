@@ -338,13 +338,17 @@ class ADTPulseAlarmPanel:
         if is_signed_out_url(url):
             LOG.warning("Could not set alarm state to %s: not signed in", mode)
             raise PulseNotLoggedInError()
-        return make_etree(
-            code,
-            text,
-            url,
-            logging.WARNING,
-            f"Failed updating ADT Pulse alarm {self._sat} to {mode}",
-        )
+        try:
+            return make_etree(
+                code,
+                text,
+                url,
+                logging.WARNING,
+                f"Failed updating ADT Pulse alarm {self._sat} to {mode}",
+            )
+        except etree.ParserError:
+            LOG.warning("Could not set alarm state to %s: empty response", mode)
+            return None
 
     @staticmethod
     async def _async_read_orb(
