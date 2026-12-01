@@ -11,7 +11,12 @@ from freezegun import freeze_time
 from aioresponses import aioresponses
 
 from pyadtpulse import alarm_panel
-from pyadtpulse.const import ADT_ORB_URI, ADT_LOGIN_URI, ADT_ARM_DISARM_URI
+from pyadtpulse.const import (
+    ADT_ORB_URI,
+    ADT_LOGIN_URI,
+    ADT_LOGOUT_URI,
+    ADT_ARM_DISARM_URI,
+)
 from pyadtpulse.exceptions import (
     PulseArmError,
     PulseNotLoggedInError,
@@ -502,7 +507,7 @@ async def test_force_arm_no_refusal_before_timeout(
         ],
     )
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
-    assert await panel.async_arm_home(connection, force_arm=True) is True
+    assert await panel.async_arm_away(connection, force_arm=True) is True
     assert panel.is_force_armed
     assert panel.status == ADT_ALARM_ARMING
     await connection._connection_properties.async_clear_session()
@@ -594,7 +599,112 @@ async def test_arm_session_expired(
 async def test_force_arm_unreadable_orb_before(
     connection, arm_responses, get_mocked_url, read_file, fast_force_arm, monkeypatch
 ):
-    """If the orb can't be read first, its old error is not taken for a refusal."""
+    """If the orb can't be read first, Arm Anyway isn't sent.
+
+    Without that read, a refusal can't be told from an old error.
+    """
+    add_arm_response(
+        arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
+    )
+    add_arm_anyway_response(
+        arm_responses, get_mocked_url, read_file("force_arm_command.html")
+    )
+
+    async def orb_unreadable(*args, **kwargs):
+        return None  # what make_etree gives for a response it can't use
+
+    monkeypatch.setattr(
+        ADTPulseAlarmPanel, "_async_read_orb", staticmethod(orb_unreadable)
+    )
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    with pytest.raises(PulseArmError, match="Could not read the panel state"):
+        await panel.async_arm_away(connection, force_arm=True)
+    assert arm_anyway_forms(arm_responses) == []
+    assert panel.status == ADT_ALARM_OFF
+    assert not panel.is_force_armed
+    await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+async def test_force_arm_prompt_for_another_mode(
+    connection, arm_responses, get_mocked_url, read_file, caplog
+):
+    """An Arm Anyway that would arm a different mode than asked is not sent."""
+    add_arm_response(
+        arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
+    )
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    with caplog.at_level(logging.WARNING):
+        assert await panel.async_arm_home(connection, force_arm=True) is False
+    assert "Arm Anyway would arm away" in caplog.text
+    assert arm_anyway_forms(arm_responses) == []
+    assert panel.status == ADT_ALARM_OFF
+    await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+async def test_force_arm_session_ends_while_watching(
+    connection, arm_responses, get_mocked_url, read_file, fast_force_arm
+):
+    """The sign-in page in place of the orb raises instead of counting as success."""
+    add_arm_response(
+        arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
+    )
+    add_arm_anyway_response(
+        arm_responses, get_mocked_url, read_file("force_arm_command.html")
+    )
+    orb = re.compile(rf"^{re.escape(get_mocked_url(ADT_ORB_URI))}.*$")
+    arm_responses.get(
+        orb, body=read_file("orb_force_arm_before.html"), content_type="text/html"
+    )
+    arm_responses.get(
+        orb,
+        status=302,
+        headers={"Location": get_mocked_url(f"{ADT_LOGIN_URI}?e=ns")},
+        repeat=True,
+    )
+    arm_responses.get(
+        re.compile(rf"^{re.escape(get_mocked_url(ADT_LOGIN_URI))}.*$"),
+        body=read_file("not_signed_in.html"),
+        content_type="text/html",
+        repeat=True,
+    )
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    with pytest.raises(PulseNotLoggedInError):
+        await panel.async_arm_away(connection, force_arm=True)
+    assert len(arm_anyway_forms(arm_responses)) == 1
+    assert panel.status == ADT_ALARM_OFF
+    assert not panel.is_force_armed
+    await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+async def test_arm_lands_on_sign_out_page(
+    connection, arm_responses, get_mocked_url, read_file
+):
+    """Being sent to the sign-out page also raises PulseNotLoggedInError."""
+    arm_responses.post(
+        re.compile(rf"^{re.escape(get_mocked_url(ADT_ARM_DISARM_URI))}.*$"),
+        status=302,
+        headers={"Location": get_mocked_url(ADT_LOGOUT_URI)},
+    )
+    arm_responses.get(
+        re.compile(rf"^{re.escape(get_mocked_url(ADT_LOGOUT_URI))}.*$"),
+        body=read_file("not_signed_in.html"),
+        content_type="text/html",
+    )
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    with pytest.raises(PulseNotLoggedInError):
+        await panel.async_arm_away(connection)
+    assert panel.status == ADT_ALARM_OFF
+    await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+async def test_force_arm_keeps_status_an_update_set(
+    connection, arm_responses, get_mocked_url, read_file, fast_force_arm, monkeypatch
+):
+    """An orb update during the watch that saw the panel armed isn't undone."""
     add_arm_response(
         arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
     )
@@ -604,20 +714,25 @@ async def test_force_arm_unreadable_orb_before(
     add_orb_responses(
         arm_responses,
         get_mocked_url,
-        [read_file("orb_force_arm_arming.html"), armed_orb(read_file)],
+        [read_file("orb_force_arm_before.html"), armed_orb(read_file)],
     )
-    query_orb = PulseConnection.async_query_orb
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    read_orb = ADTPulseAlarmPanel._async_read_orb
     calls = 0
 
-    async def first_orb_unreadable(self, *args, **kwargs):
+    async def background_update_while_watching(*args, **kwargs):
         nonlocal calls
         calls += 1
-        if calls == 1:
-            return None  # what async_query_orb gives for a response with no body
-        return await query_orb(self, *args, **kwargs)
+        if calls == 2:
+            panel._status = ADT_ALARM_AWAY  # what the background poll would do
+        return await read_orb(*args, **kwargs)
 
-    monkeypatch.setattr(PulseConnection, "async_query_orb", first_orb_unreadable)
-    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    monkeypatch.setattr(
+        ADTPulseAlarmPanel,
+        "_async_read_orb",
+        staticmethod(background_update_while_watching),
+    )
     assert await panel.async_arm_away(connection, force_arm=True) is True
+    assert panel.status == ADT_ALARM_AWAY
     assert panel.is_force_armed
     await connection._connection_properties.async_clear_session()

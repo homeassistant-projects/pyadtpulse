@@ -11,8 +11,8 @@ from lxml import html
 from yarl import URL
 from typeguard import typechecked
 
-from .util import make_etree
-from .const import ADT_LOGIN_URI, ADT_ARM_DISARM_URI
+from .util import make_etree, is_signed_out_url
+from .const import ADT_ORB_URI, ADT_ARM_DISARM_URI
 from .exceptions import PulseArmError, PulseNotLoggedInError
 from .pulse_connection import PulseConnection
 from .pulse_connection_properties import PulseConnectionProperties
@@ -52,6 +52,8 @@ FORCE_ARM_CONFIRM_TIMEOUT: float = 20
 FORCE_ARM_POLL_INTERVAL: float = 3
 # RunRRACommand's answer when Pulse passed the command on to the panel
 FORCE_ARM_ACCEPTED = "1.0-OKAY"
+# Longest piece of a Pulse answer quoted in a PulseArmError
+MAX_REASON_LENGTH = 200
 
 _ORB_ERROR_RE = re.compile(r"^\s*(\d+),(?:[\d.]+_)?(.*?)\s*$", re.DOTALL)
 _DO_SUBMIT_RE = re.compile(r"doSubmit\(\s*'([^']+)'")
@@ -94,7 +96,7 @@ def _arm_anyway_request(
         if m is None:
             continue
         path, _, query = unquote(m.group(1).replace("\\/", "/")).partition("?")
-        fields = dict(parse_qsl(query))
+        fields = dict(parse_qsl(query, keep_blank_values=True))
         if fields.get("href", "").endswith("/setForceArm"):
             _, uri = PulseConnectionProperties.split_versioned_url(path)
             return uri, fields
@@ -259,6 +261,7 @@ class ADTPulseAlarmPanel:
         if ADT_ALARM_OFF not in (self._status, mode):
             LOG.warning("Cannot set alarm status from %s to %s", self._status, mode)
             return False
+        start_status = self._status
         params = {
             "href": "rest/adt/ui/client/security/setArmState",
             "armstate": self._status,  # existing state
@@ -296,14 +299,24 @@ class ADTPulseAlarmPanel:
                     "Could not set alarm state to %s because %s", mode, error_text
                 )
                 return False
+            if arm_anyway[1].get("arm") != mode:
+                LOG.warning(
+                    "Could not set alarm state to %s: Arm Anyway would arm %s",
+                    mode,
+                    arm_anyway[1].get("arm"),
+                )
+                return False
             LOG.info("Arming %s anyway: %s", mode, error_text)
             await self._async_arm_anyway(connection, mode, *arm_anyway)
             forced = True
         self._is_force_armed = forced
-        if mode == ADT_ALARM_OFF:
-            self._status = ADT_ALARM_DISARMING
-        else:
-            self._status = ADT_ALARM_ARMING
+        # an orb update while Arm Anyway was watched may already have moved the
+        # status on; don't step it back to arming
+        if self._status == start_status:
+            if mode == ADT_ALARM_OFF:
+                self._status = ADT_ALARM_DISARMING
+            else:
+                self._status = ADT_ALARM_ARMING
         self._last_arm_disarm = int(time())
         return True
 
@@ -314,15 +327,13 @@ class ADTPulseAlarmPanel:
         Parse an arm response, raising if Pulse sent the sign-in page instead.
 
         Raises:
-            PulseNotLoggedInError: if the response is the sign-in page
+            PulseNotLoggedInError: if the response is the sign-in or sign-out page
 
         """
         code, text, url = response
-        if url is not None:
-            _, uri = PulseConnectionProperties.split_versioned_url(str(url))
-            if uri.startswith(ADT_LOGIN_URI):
-                LOG.warning("Could not set alarm state to %s: not signed in", mode)
-                raise PulseNotLoggedInError()
+        if is_signed_out_url(url):
+            LOG.warning("Could not set alarm state to %s: not signed in", mode)
+            raise PulseNotLoggedInError()
         return make_etree(
             code,
             text,
@@ -330,6 +341,26 @@ class ADTPulseAlarmPanel:
             logging.WARNING,
             f"Failed updating ADT Pulse alarm {self._sat} to {mode}",
         )
+
+    @staticmethod
+    async def _async_read_orb(
+        connection: PulseConnection, level: int, error_message: str
+    ) -> html.HtmlElement | None:
+        """
+        Read the orb, raising if the session has ended.
+
+        Raises:
+            PulseNotLoggedInError: if Pulse answered with the sign-in page
+
+        """
+        code, text, url = await connection.async_query(
+            ADT_ORB_URI,
+            extra_headers={"Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty"},
+        )
+        if is_signed_out_url(url):
+            LOG.warning("Could not read the orb: not signed in")
+            raise PulseNotLoggedInError()
+        return make_etree(code, text, url, level, error_message)
 
     async def _async_arm_anyway(
         self,
@@ -343,22 +374,26 @@ class ADTPulseAlarmPanel:
 
         Pulse answers Arm Anyway before the panel acts. A refusal shows up only
         in the orb, as a new __error_div__ timestamp, so read the orb's error
-        first and look for a newer one. Returning means no refusal was seen
-        within FORCE_ARM_CONFIRM_TIMEOUT.
+        first and look for a newer one. Without that first read a refusal
+        can't be told from an old error, so Arm Anyway isn't sent. Returning
+        means no refusal was seen within FORCE_ARM_CONFIRM_TIMEOUT.
 
         Raises:
-            PulseArmError: if Pulse or the panel refused the command
+            PulseArmError: if Pulse or the panel refused the command, or the
+                orb couldn't be read before sending it
             PulseNotLoggedInError: if Pulse answered with the sign-in page
 
         """
-        before = await connection.async_query_orb(
-            logging.WARNING, "Could not read the orb before arming anyway"
+        before = await self._async_read_orb(
+            connection,
+            logging.WARNING,
+            "Could not read the orb before arming anyway",
         )
-        # None when the orb couldn't be read: the first orb read later stands
-        # in, so an old error is never taken for a new refusal
-        baseline: tuple[tuple[int, str] | None] | None = (
-            (_orb_error(before),) if before is not None else None
-        )
+        if before is None:
+            raise PulseArmError(
+                f"Could not read the panel state, so did not arm {mode} anyway"
+            )
+        baseline = _orb_error(before)
         code, text, url = await connection.async_query(
             uri, method="POST", extra_params=fields, timeout=10
         )
@@ -369,22 +404,23 @@ class ADTPulseAlarmPanel:
         body = html.fromstring(text or "<p></p>").text_content()
         status = body.rpartition("Error:")[2].strip()
         if status != FORCE_ARM_ACCEPTED:
-            raise PulseArmError(" ".join(body.split()) or "empty response")
+            reason = " ".join(body.split())[:MAX_REASON_LENGTH]
+            raise PulseArmError(reason or "empty response")
         deadline = monotonic() + FORCE_ARM_CONFIRM_TIMEOUT
         while monotonic() < deadline:
             await asyncio.sleep(FORCE_ARM_POLL_INTERVAL)
-            orb = await connection.async_query_orb(
-                logging.DEBUG, "Could not read the orb after arming anyway"
+            orb = await self._async_read_orb(
+                connection,
+                logging.DEBUG,
+                "Could not read the orb after arming anyway",
             )
             if orb is None:
                 continue
             error = _orb_error(orb)
-            if baseline is None:
-                baseline = (error,)
-            elif error is not None and error != baseline[0]:
+            if error is not None and error != baseline:
                 LOG.warning("Panel refused to arm %s anyway: %s", mode, error[1])
                 raise PulseArmError(error[1])
-            if _orb_status_text(orb).startswith("Armed"):
+            if _orb_status_text(orb).startswith(f"Armed {mode.capitalize()}"):
                 return
         LOG.debug("No refusal seen %ss after arming anyway", FORCE_ARM_CONFIRM_TIMEOUT)
 
