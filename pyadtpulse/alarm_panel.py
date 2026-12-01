@@ -264,6 +264,7 @@ class ADTPulseAlarmPanel:
         if ADT_ALARM_OFF not in (self._status, mode):
             LOG.warning("Cannot set alarm status from %s to %s", self._status, mode)
             return False
+        start_status = self._status
         start_updates = self._status_updates
         params = {
             "href": "rest/adt/ui/client/security/setArmState",
@@ -312,11 +313,12 @@ class ADTPulseAlarmPanel:
             LOG.info("Arming %s anyway: %s", mode, error_text)
             await self._async_arm_anyway(connection, mode, *arm_anyway, start_updates)
             forced = True
-        if self._status_updates == start_updates or self._status == mode:
+        if self._status in (start_status, mode):
             self._is_force_armed = forced
         # an orb update while Arm Anyway was watched may already have moved the
-        # status on; don't step it back to arming
-        if self._status_updates == start_updates:
+        # status on; don't step it back to arming. (If the panel armed and
+        # disarmed again meanwhile, the arming written here times out.)
+        if self._status == start_status:
             if mode == ADT_ALARM_OFF:
                 self._status = ADT_ALARM_DISARMING
             else:

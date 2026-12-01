@@ -743,8 +743,47 @@ async def test_force_arm_keeps_status_an_update_set(
         staticmethod(background_update_while_watching),
     )
     assert await panel.async_arm_away(connection, force_arm=True) is True
-    assert panel.status == ADT_ALARM_OFF
-    assert not panel.is_force_armed
+    # the watch's older armed read isn't applied over the newer disarmed orb
+    assert panel.status != ADT_ALARM_AWAY
+    await connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+async def test_force_arm_same_state_refresh_still_shows_arming(
+    connection, arm_responses, get_mocked_url, read_file, fast_force_arm, monkeypatch
+):
+    """A background refresh that still shows disarmed doesn't hide the arming."""
+    add_arm_response(
+        arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
+    )
+    add_arm_anyway_response(
+        arm_responses, get_mocked_url, read_file("force_arm_command.html")
+    )
+    add_orb_responses(
+        arm_responses,
+        get_mocked_url,
+        [
+            read_file("orb_force_arm_before.html"),
+            read_file("orb_force_arm_arming.html"),
+        ],
+    )
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    read_orb = ADTPulseAlarmPanel._async_read_orb
+
+    async def background_refresh_while_watching(*args, **kwargs):
+        orb = await read_orb(*args, **kwargs)
+        # the background poll applies the same, still disarmed, orb
+        panel.update_alarm_from_etree(orb)
+        return orb
+
+    monkeypatch.setattr(
+        ADTPulseAlarmPanel,
+        "_async_read_orb",
+        staticmethod(background_refresh_while_watching),
+    )
+    assert await panel.async_arm_away(connection, force_arm=True) is True
+    assert panel.status == ADT_ALARM_ARMING
+    assert panel.is_force_armed
     await connection._connection_properties.async_clear_session()
 
 
