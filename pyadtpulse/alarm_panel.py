@@ -264,7 +264,6 @@ class ADTPulseAlarmPanel:
         if ADT_ALARM_OFF not in (self._status, mode):
             LOG.warning("Cannot set alarm status from %s to %s", self._status, mode)
             return False
-        start_status = self._status
         start_changes = self._status_changes
         params = {
             "href": "rest/adt/ui/client/security/setArmState",
@@ -313,13 +312,14 @@ class ADTPulseAlarmPanel:
             LOG.info("Arming %s anyway: %s", mode, error_text)
             await self._async_arm_anyway(connection, mode, *arm_anyway, start_changes)
             forced = True
-        if self._status in (start_status, mode):
+        # an orb or summary update that changed the status while Arm Anyway
+        # was watched is newer than this command: leave it, and the force flag,
+        # as it shows. (The watch applying its own armed read counts too; then
+        # the status is the mode asked for.)
+        unchanged = self._status_changes == start_changes
+        if unchanged or self._status == mode:
             self._is_force_armed = forced
-        # an orb update while Arm Anyway was watched may already have moved the
-        # status on; don't step it back to arming. (If the panel armed and
-        # disarmed again meanwhile, the arming written here lasts until the
-        # next orb update, which may be a while.)
-        if self._status == start_status:
+        if unchanged:
             if mode == ADT_ALARM_OFF:
                 self._status = ADT_ALARM_DISARMING
             else:
@@ -409,11 +409,21 @@ class ADTPulseAlarmPanel:
             logging.WARNING,
             "Could not read the orb before arming anyway",
         )
-        if before is None or before.find(".//div[@id='__error_div__']") is None:
-            # without the error div (an offline gateway's orb has none) a
-            # refusal can't be seen at all
+        if before is None:
             raise PulseArmError(
                 f"Could not read the panel state, so did not arm {mode} anyway"
+            )
+        if before.find(".//div[@id='__error_div__']") is None:
+            # where a refusal shows up; captured 27.x orbs (online or not) have
+            # none, every 31.0.0-39 orb has one
+            LOG.warning(
+                "The orb (%s) has no arm error field; not arming %s anyway",
+                _orb_status_text(before),
+                mode,
+            )
+            raise PulseArmError(
+                f"The orb shows no arm error field, so a refusal couldn't be "
+                f"seen; did not arm {mode} anyway"
             )
         baseline = _orb_error(before)
         code, text, url = await connection.async_query(

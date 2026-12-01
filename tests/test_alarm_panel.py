@@ -745,8 +745,10 @@ async def test_force_arm_keeps_status_an_update_set(
         staticmethod(background_update_while_watching),
     )
     assert await panel.async_arm_away(connection, force_arm=True) is True
-    # the watch's older armed read isn't applied over the newer disarmed orb
-    assert panel.status != ADT_ALARM_AWAY
+    # neither the watch's older armed read nor arming is written over the
+    # newer disarmed orb
+    assert panel.status == ADT_ALARM_OFF
+    assert not panel.is_force_armed
     await connection._connection_properties.async_clear_session()
 
 
@@ -929,10 +931,10 @@ async def test_blank_arm_response_is_not_success(
 
 
 @pytest.mark.asyncio
-async def test_force_arm_not_sent_with_gateway_offline(
+async def test_force_arm_not_sent_without_error_field(
     connection, arm_responses, get_mocked_url, read_file, fast_force_arm
 ):
-    """An offline gateway's orb has no error div to watch, so nothing is sent."""
+    """An orb with no error div (as 27.x orbs are) can't show a refusal: not sent."""
     add_arm_response(
         arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
     )
@@ -943,7 +945,7 @@ async def test_force_arm_not_sent_with_gateway_offline(
         arm_responses, get_mocked_url, [read_file("orb_gateway_offline.html")]
     )
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
-    with pytest.raises(PulseArmError, match="Could not read the panel state"):
+    with pytest.raises(PulseArmError, match="no arm error field"):
         await panel.async_arm_away(connection, force_arm=True)
     assert arm_anyway_forms(arm_responses) == []
     await connection._connection_properties.async_clear_session()
