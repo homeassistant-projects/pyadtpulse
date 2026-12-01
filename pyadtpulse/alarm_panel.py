@@ -244,7 +244,7 @@ class ADTPulseAlarmPanel:
 
         Raises:
             PulseArmError: if a force arm was refused by Pulse or the panel
-            PulseNotLoggedInError: if Pulse answered with the sign-in page
+            PulseNotLoggedInError: if Pulse answered with the sign-in or sign-out page
 
         A force arm sends the normal arm first, as the portal does. If Pulse
         asks to confirm because zones are open, it sends what the prompt's Arm
@@ -324,7 +324,7 @@ class ADTPulseAlarmPanel:
         self, response: tuple[int, str | None, URL | None], mode: str
     ) -> html.HtmlElement | None:
         """
-        Parse an arm response, raising if Pulse sent the sign-in page instead.
+        Parse an arm response, raising if the session has ended.
 
         Raises:
             PulseNotLoggedInError: if the response is the sign-in or sign-out page
@@ -350,7 +350,7 @@ class ADTPulseAlarmPanel:
         Read the orb, raising if the session has ended.
 
         Raises:
-            PulseNotLoggedInError: if Pulse answered with the sign-in page
+            PulseNotLoggedInError: if Pulse answered with the sign-in or sign-out page
 
         """
         code, text, url = await connection.async_query(
@@ -381,7 +381,7 @@ class ADTPulseAlarmPanel:
         Raises:
             PulseArmError: if Pulse or the panel refused the command, or the
                 orb couldn't be read before sending it
-            PulseNotLoggedInError: if Pulse answered with the sign-in page
+            PulseNotLoggedInError: if Pulse answered with the sign-in or sign-out page
 
         """
         before = await self._async_read_orb(

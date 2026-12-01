@@ -765,3 +765,32 @@ async def test_force_arm_armed_wins_over_a_new_error(
     assert await panel.async_arm_away(connection, force_arm=True) is True
     assert panel.status == ADT_ALARM_AWAY
     await connection._connection_properties.async_clear_session()
+
+
+def test_arm_anyway_request_keeps_blank_fields(read_file):
+    """A field the prompt sends empty is still posted, as doSubmit does."""
+    page = read_file("arm_disarm_open_zone.html").replace(
+        "&armstate=forcearm&arm=away'", "&armstate=forcearm&arm=away&reason='"
+    )
+    wrapper = html.fromstring(page).find(".//div[@class='p_armDisarmWrapper']")
+    _, fields = alarm_panel._arm_anyway_request(wrapper)
+    assert fields["reason"] == ""
+
+
+@pytest.mark.asyncio
+async def test_force_arm_long_refusal_is_cut_short(
+    connection, arm_responses, get_mocked_url, read_file, fast_force_arm
+):
+    """A long Arm Anyway answer is quoted only in part."""
+    add_arm_response(
+        arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
+    )
+    add_arm_anyway_response(arm_responses, get_mocked_url, "Oops " * 500)
+    add_orb_responses(
+        arm_responses, get_mocked_url, [read_file("orb_force_arm_before.html")]
+    )
+    panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
+    with pytest.raises(PulseArmError) as exc_info:
+        await panel.async_arm_away(connection, force_arm=True)
+    assert len(str(exc_info.value)) <= alarm_panel.MAX_REASON_LENGTH
+    await connection._connection_properties.async_clear_session()
