@@ -564,7 +564,8 @@ def arm_anyway_forms(responses) -> list[dict[str, str]]:
 def armed_orb(read_file) -> str:
     """Return the captured orb with its status line changed to Armed Away.
 
-    No armed orb has been captured yet (this panel refuses to force arm).
+    No orb from a force arm that worked has been captured: this panel refuses
+    to bypass open zones. orb_armed_away.html is from a normal arm.
     """
     body = read_file("orb_force_arm_arming.html")
     assert '<span id="spanOrbStatusText">Disarmed.</span>' in body
