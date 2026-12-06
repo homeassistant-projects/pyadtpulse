@@ -60,7 +60,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           # Same commitizen version as the dev group in pyproject.toml.
-          cz() { uvx --from "commitizen==4.19.4" cz "$@"; }
+          cz() { uvx --from "commitizen==4.20.1" cz "$@"; }
           # PRs merged back to back start overlapping runs. Only the run for
           # master's newest commit releases (its bump covers every commit);
           # an older one would only fail on a non-fast-forward push.
