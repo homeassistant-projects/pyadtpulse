@@ -81,4 +81,4 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         # Same commitizen version as the dev group in pyproject.toml.
-        run: uvx --from "commitizen==4.19.4" cz check --rev-range "$BASE_SHA..HEAD"
+        run: uvx --from "commitizen==4.20.1" cz check --rev-range "$BASE_SHA..HEAD"
