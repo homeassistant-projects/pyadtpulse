@@ -560,6 +560,24 @@ async def test_sign_in_unsuccessful_is_recognized(get_mocked_url, read_file, cap
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("page", ["signin.html", None])
+async def test_sign_in_page_without_error_is_not_logged_in(
+    get_mocked_url, read_file, caplog, page
+):
+    """A bounce to the sign-in page with no error isn't a credentials failure.
+
+    Pulse does this when an earlier session is still open, for example right
+    after Home Assistant restarts, so it must not trigger reauthentication.
+    """
+    pc = setup_pulse_connection()
+    body = read_file(page) if page else _signin_page("  ")
+    url = URL(get_mocked_url(f"{ADT_LOGIN_URI}?e=n&partner=adt"))
+    with caplog.at_level(logging.ERROR), pytest.raises(PulseNotLoggedInError):
+        pc.check_login_errors((200, body, url))
+    assert "unexpected response" not in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_login_refused_during_login_backoff(
     mocked_server_responses, get_mocked_url, read_file
 ):
