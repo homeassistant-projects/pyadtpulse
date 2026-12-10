@@ -8,10 +8,11 @@ here ships to Home Assistant users once that integration bumps its requirement.
 
 ## Commands
 
-The project uses uv (0.9.17 or newer). `uv.lock` is gitignored because this is
-a library, so `uv sync` resolves fresh each time, skipping releases younger than
-2 days (`exclude-newer = "2 days"` in `[tool.uv]`). To try a brand-new release
-anyway: `uv lock --exclude-newer-package "NAME=0 days"`.
+The project uses uv (0.9.17 or newer). The committed `uv.lock` keeps development
+and CI environments reproducible. Update it intentionally with `uv lock`, then
+run `uv sync --locked`. Releases newer than 2 days are skipped by default
+(`exclude-newer = "2 days"` in `[tool.uv]`). To try a brand-new release anyway,
+run `uv lock --exclude-newer-package "NAME=0 days"` and review the lockfile.
 
 ```bash
 uv sync                                         # create .venv with all groups

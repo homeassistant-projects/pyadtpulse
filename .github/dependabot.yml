@@ -1,7 +1,7 @@
 version: 2
 updates:
-  # pyproject.toml dependencies and dependency groups. uv.lock is not committed
-  # (this is a library), so this bumps the minimums and pins in pyproject.toml.
+  # pyproject.toml dependencies and dependency groups. uv.lock is committed
+  # separately and should be regenerated and reviewed with dependency changes.
   - package-ecosystem: pip
     directory: /
     schedule:
