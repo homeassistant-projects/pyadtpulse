@@ -1,3 +1,9 @@
+## 3.0.2 (2026-12-10)
+
+### Fix
+
+- don't treat a bounce to the sign-in page as bad credentials
+
 ## 3.0.1 (2026-11-29)
 
 ### Fix
