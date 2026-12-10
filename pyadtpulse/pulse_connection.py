@@ -142,6 +142,15 @@ class PulseConnection(PulseQueryManager):
                 )
                 if error is not None:
                     error_text = error.text_content()
+                    if not error_text.strip():
+                        # The plain sign-in page, with no error: Pulse turned
+                        # the login away without rejecting the credentials,
+                        # for example because an earlier session is still
+                        # open. Logging in again later usually works.
+                        LOG.warning(
+                            "Pulse returned to the sign-in page without an error"
+                        )
+                        raise PulseNotLoggedInError()
                     LOG.error("Error logging into pulse: %s", error_text)
                     if "Try again in" in error_text:
                         if (retry_after := extract_seconds_from_string(error_text)) > 0:
