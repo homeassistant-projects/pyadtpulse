@@ -40,7 +40,7 @@ jobs:
           enable-cache: true
 
       - name: Sync uv
-        run: uv sync --no-dev
+        run: uv sync --no-dev --locked
 
       - name: Test with pytest
         run: uv run --no-dev --frozen pytest --isolate

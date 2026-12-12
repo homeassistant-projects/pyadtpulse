@@ -55,7 +55,7 @@ jobs:
 
       - name: Check dependencies
         run: |
-          uv sync
+          uv sync --locked
           uv run --frozen deptry .
 
   # Releases are computed from commit messages (see pypi-publish.yml), so every
