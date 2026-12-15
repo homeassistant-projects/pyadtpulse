@@ -386,9 +386,7 @@ class PulseQueryManager:
         self._connection_status.get_backoff().reset_backoff()
         return (return_value[0], return_value[1], return_value[2])
 
-    async def async_query_orb(
-        self, level: int, error_message: str
-    ) -> html.HtmlElement | None:
+    async def async_query_orb(self, level: int, error_message: str) -> html.HtmlElement:
         """
         Query ADT Pulse ORB.
 
@@ -397,9 +395,10 @@ class PulseQueryManager:
             error_message (str): error message to use on failure
 
         Returns:
-            Optional[html.HtmlElement]: the parsed response tree
+            html.HtmlElement: the parsed response tree
 
         Raises:
+            PulseResponseError: If the response is empty or can't be parsed
             PulseClientConnectionError: If the client cannot connect
             PulseServerConnectionError: If there is a server error
             PulseServiceTemporarilyUnavailableError: If the server returns a

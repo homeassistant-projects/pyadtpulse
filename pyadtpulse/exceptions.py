@@ -96,6 +96,19 @@ class PulseServiceTemporarilyUnavailableError(
         )
 
 
+class PulseResponseError(PulseConnectionError):
+    """
+    Pulse answered, but not with a page pyadtpulse can use.
+
+    For example an empty body, or a page that isn't the one asked for. Like
+    other connection errors it is usually temporary, so retry later.
+    """
+
+    def __init__(self, message: str):
+        """Initialize Pulse response error exception."""
+        super().__init__(f"Unexpected response from Pulse: {message}")
+
+
 class PulseLoginException(Exception):
     """
     Login exceptions.
@@ -146,7 +159,7 @@ class PulseMFARequiredError(PulseLoginException):
 
 class PulseArmError(Exception):
     """
-    Pulse or the security panel refused an arm command.
+    Pulse or the security panel refused an arm or disarm command.
 
     reason holds ADT's own text, for example "Unable to arm or disarm. The
     Security Panel is not configured to bypass open zones automatically."
@@ -156,6 +169,15 @@ class PulseArmError(Exception):
         """Initialize Pulse arm error exception."""
         super().__init__(reason)
         self.reason = reason
+
+
+class PulseOpenZonesError(PulseArmError):
+    """
+    Pulse won't arm because zones are open and force_arm wasn't set.
+
+    Arming again with force_arm=True sends Arm Anyway, which the panel may
+    still refuse.
+    """
 
 
 class PulseNotLoggedInError(PulseConnectionError):
