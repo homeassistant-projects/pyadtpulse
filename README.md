@@ -109,16 +109,24 @@ await site.async_arm_night()
 await site.async_arm_away(force_arm=True)  # arm even with open zones
 ```
 
-Each returns `True` if ADT accepted the command and `False` if it didn't, for example
-because zones are open and `force_arm` wasn't set.
+Each returns `None` once ADT has accepted the command, and raises if it didn't. The
+errors are in `pyadtpulse.exceptions`:
+
+- `PulseOpenZonesError`: zones are open and `force_arm` wasn't set. Its `reason` is
+  ADT's message naming the zones. Arming again with `force_arm=True` sends Arm Anyway.
+- `PulseArmError` (the parent of `PulseOpenZonesError`): ADT or the panel refused, or
+  the alarm can't go straight from its current mode to the one asked for (disarm
+  first). `reason` holds ADT's text.
+- `PulseResponseError`: ADT answered with an empty page or one that isn't the arm
+  page. Like the other `PulseConnectionError`s it is usually temporary.
+- `PulseNotLoggedInError`: the session has ended; log in again.
 
 A force arm works like the portal: it sends a normal arm, and if ADT asks to confirm
 because zones are open, it sends Arm Anyway. Many panels aren't set up to bypass open
 zones, and ADT accepts the command before the panel refuses it, so pyadtpulse then
 watches the portal for up to 20 seconds. If the panel refuses, it raises
-`PulseArmError` (from `pyadtpulse.exceptions`) with ADT's reason in `reason`, such as
-"Unable to arm or disarm. The Security Panel is not configured to bypass open zones
-automatically." An arm command raises `PulseNotLoggedInError` if the session has ended.
+`PulseArmError` with ADT's reason, such as "Unable to arm or disarm. The Security
+Panel is not configured to bypass open zones automatically."
 
 ## Verification code (MFA) login
 
@@ -222,6 +230,29 @@ adt.site.gateway.poll_interval = 2.0  # seconds between update checks (the defau
 
 `poll_interval` belongs to the site's gateway and is only available after login. When the
 gateway goes offline, pyadtpulse backs off from it, up to 10 minutes between checks.
+
+## Upgrading to 4.0
+
+pyadtpulse 4.0 reports failures by raising instead of returning `False` or `None`:
+
+- `ADTPulseSite.async_arm_home()`, `async_arm_away()`, `async_arm_night()` and
+  `async_disarm()` return `None` instead of `True`, and raise instead of returning
+  `False`: `PulseOpenZonesError` (new) when zones are open without `force_arm`,
+  `PulseArmError` for other refusals and for changing between armed modes without
+  disarming, and `PulseResponseError` (new) for an empty or unrecognized answer. The
+  same goes for the `ADTPulseAlarmPanel` methods.
+- `PyADTPulseAsync.async_update()` and `ADTPulseSite.async_fetch_devices()` return
+  `None` instead of `True`, and raise `PulseResponseError` instead of returning `False`.
+  `ADTPulseSite.async_set_device()` raises it instead of leaving the device unset.
+- `async_login()` raises `PulseResponseError` if a page it reads while setting up the
+  site is unusable, instead of finishing without zones.
+- `async_login()` called while another login is running waits for that login and
+  returns or raises as it does, instead of returning at once.
+- `util.make_etree()` returns the tree or raises `PulseResponseError`, never `None`.
+  `util.handle_response()` is removed.
+
+`PulseResponseError` is a `PulseConnectionError`, so code that already catches that
+and retries later needs no change for it.
 
 ## Upgrading to 3.0
 

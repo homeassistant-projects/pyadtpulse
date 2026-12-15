@@ -18,6 +18,7 @@ from .const import (
     ADT_GATEWAY_STRING,
 )
 from .exceptions import (
+    PulseResponseError,
     PulseGatewayOfflineError,
     PulseClientConnectionError,
     PulseServerConnectionError,
@@ -102,28 +103,28 @@ class ADTPulseSite(ADTPulseSiteProperties):
         self._zones_without_activity: dict[int, int] = {}
 
     @typechecked
-    async def async_arm_home(self, force_arm: bool = False) -> bool:
-        """Arm system home async."""
+    async def async_arm_home(self, force_arm: bool = False) -> None:
+        """Arm system home async. Raises the errors ADTPulseAlarmPanel._arm lists."""
         return await self.alarm_control_panel.async_arm_home(
             self._pulse_connection, force_arm=force_arm
         )
 
     @typechecked
-    async def async_arm_away(self, force_arm: bool = False) -> bool:
-        """Arm system away async."""
+    async def async_arm_away(self, force_arm: bool = False) -> None:
+        """Arm system away async. Raises the errors ADTPulseAlarmPanel._arm lists."""
         return await self.alarm_control_panel.async_arm_away(
             self._pulse_connection, force_arm=force_arm
         )
 
     @typechecked
-    async def async_arm_night(self, force_arm: bool = False) -> bool:
-        """Arm system away async."""
+    async def async_arm_night(self, force_arm: bool = False) -> None:
+        """Arm system night async. Raises the errors ADTPulseAlarmPanel._arm lists."""
         return await self.alarm_control_panel.async_arm_night(
             self._pulse_connection, force_arm=force_arm
         )
 
-    async def async_disarm(self) -> bool:
-        """Disarm system async."""
+    async def async_disarm(self) -> None:
+        """Disarm system async. Raises the errors ADTPulseAlarmPanel._arm lists."""
         return await self.alarm_control_panel.async_disarm(self._pulse_connection)
 
         #        status_orb = summary_html_soup.find('canvas', {'id': 'ic_orb'})
@@ -137,7 +138,7 @@ class ADTPulseSite(ADTPulseSiteProperties):
         # if we should also update the zone details, force a fresh fetch
         # of data from ADT Pulse
 
-    async def _get_device_attributes(self, device_id: str) -> dict[str, str] | None:
+    async def _get_device_attributes(self, device_id: str) -> dict[str, str]:
         """
         Retrieve the attributes of a device.
 
@@ -145,9 +146,11 @@ class ADTPulseSite(ADTPulseSiteProperties):
             device_id (str): The ID of the device to retrieve attributes for.
 
         Returns:
-            Optional[dict[str, str]]: A dictionary of attribute names and their
-                corresponding values,
-                or None if the device response lxml tree is None.
+            dict[str, str]: A dictionary of attribute names and their
+                corresponding values.
+
+        Raises:
+            PulseResponseError: if the device page is empty or can't be parsed
 
         """
         result: dict[str, str] = {}
@@ -166,8 +169,6 @@ class ADTPulseSite(ADTPulseSiteProperties):
             logging.DEBUG,
             "Failed loading device attributes from ADT Pulse service",
         )
-        if device_response_etree is None:
-            return None
         for dev_info_row in device_response_etree.findall(
             path=".//td[@class='InputFieldDescriptionL']",
             namespaces=None,
@@ -196,10 +197,11 @@ class ADTPulseSite(ADTPulseSiteProperties):
         Args:
             device_id (str): The ID of the device.
 
+        Raises:
+            PulseResponseError: if the device page is empty or can't be parsed
+
         """
         dev_attr = await self._get_device_attributes(device_id)
-        if dev_attr is None:
-            return
         if device_id == ADT_GATEWAY_STRING:
             self._gateway.set_gateway_attributes(dev_attr)
             return
@@ -212,7 +214,7 @@ class ADTPulseSite(ADTPulseSiteProperties):
             LOG.debug("Zone %s is not an integer, skipping", device_id)
 
     @typechecked
-    async def async_fetch_devices(self, tree: html.HtmlElement | None) -> bool:
+    async def async_fetch_devices(self, tree: html.HtmlElement | None) -> None:
         """
         Fetch the devices from the tree and update the zone attributes.
 
@@ -220,9 +222,9 @@ class ADTPulseSite(ADTPulseSiteProperties):
             tree: (Optional[html.HtmlElement]): The lxml etree containing
                 the devices.
 
-        Returns:
-            bool: True if the devices were fetched and zone attributes were updated
-                successfully, False otherwise.
+        Raises:
+            PulseResponseError: if the system page or a device page is empty or
+                can't be parsed
 
         """
         regex_device = r"goToUrl\('device.jsp\?id=(\d*)'\);"
@@ -293,8 +295,6 @@ class ADTPulseSite(ADTPulseSiteProperties):
                 logging.WARNING,
                 "Failed loading zone status from ADT Pulse service",
             )
-            if tree is None:
-                return False
         for row in tree.findall(
             path=".//tr[@class='p_listRow'][@onclick]",
             namespaces=None,
@@ -329,7 +329,6 @@ class ADTPulseSite(ADTPulseSiteProperties):
 
         await gather(*task_list)
         self._last_updated = int(time())
-        return True
 
     def update_zone_from_etree(self, tree: html.HtmlElement) -> set[int]:  # noqa: PLR0912, PLR0915
         """
@@ -568,14 +567,16 @@ class ADTPulseSite(ADTPulseSiteProperties):
         ) as ex:
             LOG.warning("Could not fetch zone history from ADT Pulse: %s", ex)
             return set()
-        tree = make_etree(
-            code,
-            text,
-            url,
-            logging.WARNING,
-            "Failed loading zone history from ADT Pulse service",
-        )
-        if tree is None:
+        try:
+            tree = make_etree(
+                code,
+                text,
+                url,
+                logging.WARNING,
+                "Failed loading zone history from ADT Pulse service",
+            )
+        except PulseResponseError:
+            # best effort: the update that called this has already succeeded
             return set()
         events = _parse_zone_history(tree)
         updated: set[int] = set()

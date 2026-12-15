@@ -21,6 +21,7 @@ from pyadtpulse.const import (
     ADT_LOGIN_URI,
     ADT_DEVICE_URI,
     ADT_LOGOUT_URI,
+    ADT_SYSTEM_URI,
     ADT_SUMMARY_URI,
     ADT_TIMEOUT_URI,
     DEFAULT_API_HOST,
@@ -28,6 +29,7 @@ from pyadtpulse.const import (
     ADT_SYNC_CHECK_URI,
 )
 from pyadtpulse.exceptions import (
+    PulseResponseError,
     PulseConnectionError,
     PulseMFARequiredError,
     PulseNotLoggedInError,
@@ -924,10 +926,11 @@ async def test_keepalive_resets_timeout_and_updates_gateway(
         PulseClientConnectionError("down", PulseBackoff("test", 0.01)),
         PulseServiceTemporarilyUnavailableError(PulseBackoff("test", 0.01)),
         PulseNotLoggedInError(),
-        (500, "", URL(DEFAULT_API_HOST)),
+        # an HTTP error status never gets here: async_query raises
+        # PulseServerConnectionError for it, the "server" case
         (200, None, URL(DEFAULT_API_HOST)),
     ),
-    ids=("server", "client", "unavailable", "not_logged_in", "http_500", "empty"),
+    ids=("server", "client", "unavailable", "not_logged_in", "empty"),
 )
 async def test_keepalive_reset_timeout_errors(
     adt_pulse_instance: tuple[PyADTPulseAsync, Any],
@@ -1306,3 +1309,123 @@ async def test_wait_for_update_is_deprecated(
     with pytest.warns(DeprecationWarning, match="use async_wait_for_update"):
         assert await p.wait_for_update() is expected
     new.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("signin", "error"),
+    ((LoginType.SUCCESS, None), (LoginType.FAIL, PulseAuthenticationError)),
+    ids=("success", "failure"),
+)
+async def test_concurrent_login_waits_for_the_running_one(
+    mocked_server_responses: aioresponses,
+    get_mocked_url: Callable[..., str],
+    read_file: Callable[..., str],
+    mocker,
+    signin: LoginType,
+    error: type[Exception] | None,
+):
+    """A second async_login waits for the first and ends as it does.
+
+    It sends no login of its own: Pulse allows one session per account, so a
+    second login would sign the first one out.
+    """
+    p = PyADTPulseAsync("testuser@example.com", "testpassword", "testfingerprint")
+    add_signin(signin, mocked_server_responses, get_mocked_url, read_file)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    real_fetch_version = PulseConnection.async_fetch_version
+
+    async def slow_fetch_version(self) -> None:
+        entered.set()
+        await release.wait()
+        await real_fetch_version(self)
+
+    mocker.patch.object(PulseConnection, "async_fetch_version", slow_fetch_version)
+    first = asyncio.create_task(p.async_login())
+    await entered.wait()
+    second = asyncio.create_task(p.async_login())
+    await asyncio.sleep(0)
+    assert not second.done()
+    release.set()
+    results = await asyncio.gather(first, second, return_exceptions=True)
+    if error is None:
+        assert results == [None, None]
+        assert p._timeout_task is not None
+    else:
+        assert [type(r) for r in results] == [error, error]
+    assert count_requests(mocked_server_responses, "POST", ADT_LOGIN_URI) == 1
+    add_logout(mocked_server_responses, get_mocked_url, read_file)
+    await p.async_logout()
+
+
+@pytest.mark.asyncio
+async def test_login_fails_when_device_list_is_unusable(
+    mocked_server_responses: aioresponses,
+    get_mocked_url: Callable[..., str],
+    read_file: Callable[..., str],
+    mocker,
+):
+    """An empty system page fails the login instead of leaving it with no zones."""
+    p = PyADTPulseAsync("testuser@example.com", "testpassword", "testfingerprint")
+    add_signin(LoginType.SUCCESS, mocked_server_responses, get_mocked_url, read_file)
+    real_query = PulseConnection.async_query
+
+    async def empty_system_page(self, uri, *args, **kwargs):
+        if uri == ADT_SYSTEM_URI:
+            return 200, "", URL(get_mocked_url(ADT_SYSTEM_URI))
+        return await real_query(self, uri, *args, **kwargs)
+
+    mocker.patch.object(PulseConnection, "async_query", empty_system_page)
+    with pytest.raises(PulseResponseError, match="empty response"):
+        await p.async_login()
+    assert p._timeout_task is None
+    with pytest.raises(RuntimeError):
+        _ = p.site
+    await p._pulse_connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+async def test_async_update_raises_on_empty_orb(
+    adt_pulse_instance: tuple[PyADTPulseAsync, Any],
+    get_mocked_url: Callable[..., str],
+    read_file: Callable[..., str],
+):
+    """An empty orb page raises PulseResponseError instead of returning False."""
+    p, responses = adt_pulse_instance
+    responses.get(get_mocked_url(ADT_ORB_URI), body="", content_type="text/html")
+    with pytest.raises(PulseResponseError, match="empty response"):
+        await p.async_update()
+    add_logout(responses, get_mocked_url, read_file)
+    await p.async_logout()
+
+
+@pytest.mark.asyncio
+async def test_keepalive_survives_unusable_gateway_page(
+    adt_pulse_instance: tuple[PyADTPulseAsync, Any],
+    keepalive_mocks: dict[str, AsyncMock],
+    mocker,
+):
+    """An unusable gateway page skips that refresh and keeps the loop going."""
+    p, _ = adt_pulse_instance
+    p.site.gateway.next_update = 0
+    keepalive_mocks["async_set_device"].side_effect = PulseResponseError("empty")
+    await run_keepalive(p, mocker, 2)
+    assert keepalive_mocks["async_set_device"].await_count == 2
+    keepalive_mocks["login_looped"].assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_login_looped_retries_unusable_response(
+    adt_pulse_instance: tuple[PyADTPulseAsync, Any],
+    mocker,
+):
+    """A relogin whose site setup gets an unusable page tries again."""
+    p, _ = adt_pulse_instance
+    login = mocker.patch.object(
+        PyADTPulseAsync,
+        "async_login",
+        new=AsyncMock(side_effect=[PulseResponseError("empty"), None]),
+    )
+    await asyncio.wait_for(p._login_looped("test"), 5)
+    assert login.await_count == 2

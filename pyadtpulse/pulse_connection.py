@@ -13,7 +13,7 @@ from http import HTTPStatus
 from time import time
 from urllib.parse import quote
 
-from lxml import html, etree
+from lxml import html
 from yarl import URL
 from aiohttp import ClientError, ClientTimeout
 from typeguard import typechecked
@@ -33,6 +33,7 @@ from .pulse_mfa import (
     mask_mfa_secrets,
 )
 from .exceptions import (
+    PulseResponseError,
     PulseConnectionError,
     PulseMFARequiredError,
     PulseNotLoggedInError,
@@ -177,20 +178,14 @@ class PulseConnection(PulseQueryManager):
                 logging.ERROR,
                 "Could not log into ADT Pulse site",
             )
-        except etree.ParserError as ex:
-            # such as an empty body with HTTP 200
+        except PulseResponseError as ex:
+            # such as an empty body with HTTP 200: a server error that counts
+            # against the login backoff
             raise PulseServerConnectionError(
                 f"Could not parse ADT Pulse login response: code {response[0]}: "
                 f"URL: {response[2]}: {ex}",
                 self._login_backoff,
             ) from ex
-        # this probably should have been handled by async_query()
-        if tree is None:
-            raise PulseServerConnectionError(
-                f"Could not log into ADT Pulse site: code {response[0]}: "
-                f"URL: {response[2]}, response: {response[1]}",
-                self._login_backoff,
-            )
         response_url_string = str(response[2])
         # Pulse serves more than one API version at once and can answer a
         # request for one version with a redirect into another, so compare

@@ -130,7 +130,7 @@ async def test_zone_change_reads_last_hour_of_history(
         mocked_server_responses.get(history_url(get_mocked_url), body=newer)
         foyer = p.site.zones_as_dict[15].last_activity_timestamp
         with freeze_time(NOW):
-            assert await p.async_update()
+            await p.async_update()
         assert p.site.zones_as_dict[11].state == "Open"
         assert p.site.zones_as_dict[11].last_activity_timestamp == local_ts(
             "2026-11-25 21:58"
@@ -162,8 +162,8 @@ async def test_unchanged_tripped_zone_skips_history(
             repeat=True,
         )
         with freeze_time(NOW):
-            assert await p.async_update()
-            assert await p.async_update()
+            await p.async_update()
+            await p.async_update()
         assert p.site.zones_as_dict[11].state == "Open"
         assert history_time_filters(mocked_server_responses) == ["168", "1"]
     finally:

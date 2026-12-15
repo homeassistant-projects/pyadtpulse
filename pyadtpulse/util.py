@@ -5,10 +5,11 @@ import logging
 import secrets
 from datetime import datetime, timedelta
 
-from lxml import html
+from lxml import html, etree
 from yarl import URL
 
 from .const import ADT_LOGIN_URI, ADT_LOGOUT_URI
+from .exceptions import PulseResponseError
 from .pulse_connection_properties import PulseConnectionProperties
 
 LOG = logging.getLogger(__name__)
@@ -42,35 +43,18 @@ def is_signed_out_url(url: URL | str | None) -> bool:
     return uri.startswith((ADT_LOGIN_URI, ADT_LOGOUT_URI))
 
 
-def handle_response(code: int, url: URL | None, level: int, error_message: str) -> bool:
-    """
-    Handle the response from query().
-
-    Args:
-        code: (int): the return code
-        url: (Optional[URL]): the URL that was queried
-        level: (int): Level to log on error (i.e. INFO, DEBUG)
-        error_message: (str): the error message
-
-    Returns:
-        bool: True if no error occurred.
-
-    """
-    if code >= 400:
-        LOG.log(level, "%s: error code = %s from %s", error_message, code, url)
-        return False
-    return True
-
-
 def make_etree(
     code: int,
     response_text: str | None,
     url: URL | None,
     level: int,
     error_message: str,
-) -> html.HtmlElement | None:
+) -> html.HtmlElement:
     """
     Make a parsed HTML tree from a Response using lxml.
+
+    async_query already raises for an HTTP error status, so this only has to
+    deal with a 2xx answer that has no usable body.
 
     Args:
         code: (int): the return code
@@ -80,15 +64,25 @@ def make_etree(
         error_message: (str): the error message
 
     Returns:
-        Optional[html.HtmlElement]: a parsed HTML tree, or None on failure
+        html.HtmlElement: the parsed HTML tree
+
+    Raises:
+        PulseResponseError: if the response has an error status, no body, or a
+            body lxml can't parse
 
     """
-    if not handle_response(code, url, level, error_message):
-        return None
-    if response_text is None:
-        LOG.log(level, "%s: no response received from %s", error_message, url)
-        return None
-    return html.fromstring(response_text)
+    problem = None
+    if code >= 400:
+        problem = f"error code {code}"
+    elif response_text is None or not response_text.strip():
+        problem = "empty response"
+    else:
+        try:
+            return html.fromstring(response_text)
+        except etree.ParserError as ex:
+            problem = f"unparseable response ({ex})"
+    LOG.log(level, "%s: %s from %s", error_message, problem, url)
+    raise PulseResponseError(f"{error_message}: {problem} from {url}")
 
 
 FINGERPRINT_LENGTH = 2292

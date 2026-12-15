@@ -20,6 +20,8 @@ from pyadtpulse.const import (
 )
 from pyadtpulse.exceptions import (
     PulseArmError,
+    PulseResponseError,
+    PulseOpenZonesError,
     PulseNotLoggedInError,
     PulseServerConnectionError,
 )
@@ -286,7 +288,7 @@ async def test_arm_disarm_success(
     add_arm_response(arm_responses, get_mocked_url, read_file, response)
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=before, _is_force_armed=True)
     panel._last_arm_disarm = 0
-    assert await getattr(panel, method)(connection) is True
+    assert await getattr(panel, method)(connection) is None
     assert posted_forms(arm_responses) == [set_arm_state_form(before, mode)]
     expected = ADT_ALARM_DISARMING if mode == ADT_ALARM_OFF else ADT_ALARM_ARMING
     assert panel.status == expected
@@ -308,12 +310,15 @@ async def test_arm_disarm_response_not_recognized(
     read_file,
     caplog,
 ):
-    """A page without the arm/disarm wrapper is not taken as success."""
+    """A page without the arm/disarm wrapper raises instead of passing as success."""
     add_arm_response(arm_responses, get_mocked_url, read_file, "orb_disarmed.html")
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=before)
     panel._last_arm_disarm = 0
-    with caplog.at_level(logging.WARNING):
-        assert await getattr(panel, method)(connection) is False
+    with (
+        caplog.at_level(logging.WARNING),
+        pytest.raises(PulseResponseError, match="not the arm/disarm page"),
+    ):
+        await getattr(panel, method)(connection)
     assert (
         f"Could not set alarm state to {mode}: response not recognized" in caplog.text
     )
@@ -391,7 +396,7 @@ async def test_force_arm_without_open_zones(
     """With nothing open, force_arm sends only the normal arm and is not forced."""
     add_arm_response(arm_responses, get_mocked_url, read_file, ARM_AWAY_RESPONSE)
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
-    assert await panel.async_arm_away(connection, force_arm=True) is True
+    assert await panel.async_arm_away(connection, force_arm=True) is None
     assert posted_forms(arm_responses) == [
         set_arm_state_form(ADT_ALARM_OFF, ADT_ALARM_AWAY)
     ]
@@ -428,7 +433,7 @@ async def test_captured_arm_disarm_round_trip(
     # each registered response answers one POST, in order
     add_arm_response(arm_responses, get_mocked_url, read_file, response)
     add_arm_response(arm_responses, get_mocked_url, read_file, DISARM_RESPONSE)
-    assert await getattr(panel, method)(connection) is True
+    assert await getattr(panel, method)(connection) is None
     assert panel.status == ADT_ALARM_ARMING
 
     # the settled orb after the exit delay; past the timeout it replaces ARMING
@@ -436,7 +441,7 @@ async def test_captured_arm_disarm_round_trip(
     panel.update_alarm_from_etree(html.fromstring(read_file(armed_orb_file)))
     assert panel.status == mode
 
-    assert await panel.async_disarm(connection) is True
+    assert await panel.async_disarm(connection) is None
     panel._last_arm_disarm -= int(ADT_ARM_DISARM_TIMEOUT) + 5
     panel.update_alarm_from_etree(disarmed_orb)
     assert panel.status == ADT_ALARM_OFF
@@ -469,7 +474,7 @@ async def test_arm_after_disarm_posts_off(
     assert panel.status == ADT_ALARM_OFF
 
     add_arm_response(arm_responses, get_mocked_url, read_file, ARM_AWAY_RESPONSE)
-    assert await panel.async_arm_away(connection) is True
+    assert await panel.async_arm_away(connection) is None
     assert posted_forms(arm_responses) == [
         set_arm_state_form(ADT_ALARM_OFF, ADT_ALARM_AWAY, CAPTURED_SAT)
     ]
@@ -486,8 +491,14 @@ async def test_arm_fails_on_error_block(
     )
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
     panel._last_arm_disarm = 0
-    with caplog.at_level(logging.WARNING):
-        assert await panel.async_arm_away(connection) is False
+    with (
+        caplog.at_level(logging.WARNING),
+        pytest.raises(PulseOpenZonesError) as exc_info,
+    ):
+        await panel.async_arm_away(connection)
+    assert exc_info.value.reason == (
+        "Some sensors are open or reporting motion: Door Front Basement, Window Kitchen"
+    )
     assert len(posted_forms(arm_responses)) == 1
     assert len(arm_responses.requests) == 1
     assert panel.status == ADT_ALARM_OFF
@@ -504,8 +515,11 @@ async def test_arm_fails_on_error_block(
 async def test_arm_from_armed_state_is_rejected(connection, arm_responses, caplog):
     """Switching between armed modes is refused without sending a request."""
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_AWAY)
-    with caplog.at_level(logging.WARNING):
-        assert await panel.async_arm_home(connection) is False
+    with (
+        caplog.at_level(logging.WARNING),
+        pytest.raises(PulseArmError, match="from away to stay; disarm it first"),
+    ):
+        await panel.async_arm_home(connection)
     assert posted_forms(arm_responses) == []
     assert panel.status == ADT_ALARM_AWAY
     assert "Cannot set alarm status from away to stay" in caplog.text
@@ -645,7 +659,7 @@ async def test_force_arm_ignores_stale_orb_error(
         ],
     )
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
-    assert await panel.async_arm_away(connection, force_arm=True) is True
+    assert await panel.async_arm_away(connection, force_arm=True) is None
     assert len(arm_anyway_forms(arm_responses)) == 1
     assert panel.is_force_armed
     # the armed orb is applied, not overwritten with arming
@@ -673,7 +687,7 @@ async def test_force_arm_no_refusal_before_timeout(
         ],
     )
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
-    assert await panel.async_arm_away(connection, force_arm=True) is True
+    assert await panel.async_arm_away(connection, force_arm=True) is None
     assert panel.is_force_armed
     assert panel.status == ADT_ALARM_ARMING
     await connection._connection_properties.async_clear_session()
@@ -739,7 +753,7 @@ async def test_force_arm_unreadable_orb_before(
     )
 
     async def orb_unreadable(*args, **kwargs):
-        return None  # what make_etree gives for a response it can't use
+        raise PulseResponseError("empty response")
 
     monkeypatch.setattr(
         ADTPulseAlarmPanel, "_async_read_orb", staticmethod(orb_unreadable)
@@ -762,8 +776,12 @@ async def test_force_arm_prompt_for_another_mode(
         arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
     )
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
-    with caplog.at_level(logging.WARNING):
-        assert await panel.async_arm_home(connection, force_arm=True) is False
+    with (
+        caplog.at_level(logging.WARNING),
+        pytest.raises(PulseArmError, match="arm away anyway, not stay") as exc_info,
+    ):
+        await panel.async_arm_home(connection, force_arm=True)
+    assert not isinstance(exc_info.value, PulseOpenZonesError)
     assert "Arm Anyway would arm away" in caplog.text
     assert arm_anyway_forms(arm_responses) == []
     assert panel.status == ADT_ALARM_OFF
@@ -871,7 +889,7 @@ async def test_force_arm_keeps_status_an_update_set(
         "_async_read_orb",
         staticmethod(background_update_while_watching),
     )
-    assert await panel.async_arm_away(connection, force_arm=True) is True
+    assert await panel.async_arm_away(connection, force_arm=True) is None
     # neither the watch's older armed read nor arming is written over the
     # newer disarmed orb
     assert panel.status == ADT_ALARM_OFF
@@ -912,7 +930,7 @@ async def test_force_arm_same_state_refresh_still_shows_arming(
         "_async_read_orb",
         staticmethod(background_refresh_while_watching),
     )
-    assert await panel.async_arm_away(connection, force_arm=True) is True
+    assert await panel.async_arm_away(connection, force_arm=True) is None
     assert panel.status == ADT_ALARM_ARMING
     assert panel.is_force_armed
     await connection._connection_properties.async_clear_session()
@@ -941,7 +959,7 @@ async def test_force_arm_armed_wins_over_a_new_error(
         [read_file("orb_force_arm_before.html"), armed_with_error],
     )
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
-    assert await panel.async_arm_away(connection, force_arm=True) is True
+    assert await panel.async_arm_away(connection, force_arm=True) is None
     assert panel.status == ADT_ALARM_AWAY
     await connection._connection_properties.async_clear_session()
 
@@ -1024,10 +1042,10 @@ async def test_force_arm_other_armed_mode_is_not_success(
 
 
 @pytest.mark.asyncio
-async def test_force_arm_blank_answer_is_a_refusal(
+async def test_force_arm_blank_answer_raises(
     connection, arm_responses, get_mocked_url, read_file, fast_force_arm
 ):
-    """A whitespace-only Arm Anyway answer raises PulseArmError, not ParserError."""
+    """A blank Arm Anyway answer raises PulseResponseError, not ParserError."""
     add_arm_response(
         arm_responses, get_mocked_url, read_file, "arm_disarm_open_zone.html"
     )
@@ -1036,7 +1054,7 @@ async def test_force_arm_blank_answer_is_a_refusal(
         arm_responses, get_mocked_url, [read_file("orb_force_arm_before.html")]
     )
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
-    with pytest.raises(PulseArmError, match="refused to arm away anyway"):
+    with pytest.raises(PulseResponseError, match="empty response"):
         await panel.async_arm_away(connection, force_arm=True)
     await connection._connection_properties.async_clear_session()
 
@@ -1045,14 +1063,15 @@ async def test_force_arm_blank_answer_is_a_refusal(
 async def test_blank_arm_response_is_not_success(
     connection, arm_responses, get_mocked_url
 ):
-    """A blank answer to the normal arm fails it instead of raising ParserError."""
+    """A blank answer to the normal arm raises PulseResponseError, not ParserError."""
     arm_responses.post(
         re.compile(rf"^{re.escape(get_mocked_url(ADT_ARM_DISARM_URI))}.*$"),
         body=" ",
         content_type="text/html",
     )
     panel = ADTPulseAlarmPanel(_sat=TEST_SAT, _status=ADT_ALARM_OFF)
-    assert await panel.async_arm_away(connection) is False
+    with pytest.raises(PulseResponseError, match="empty response"):
+        await panel.async_arm_away(connection)
     assert panel.status == ADT_ALARM_OFF
     await connection._connection_properties.async_clear_session()
 
@@ -1122,6 +1141,6 @@ async def test_force_arm_watch_applies_armed_after_same_state_refresh(
         "_async_read_orb",
         staticmethod(same_state_refresh_while_watching),
     )
-    assert await panel.async_arm_away(connection, force_arm=True) is True
+    assert await panel.async_arm_away(connection, force_arm=True) is None
     assert panel.status == ADT_ALARM_AWAY
     await connection._connection_properties.async_clear_session()
