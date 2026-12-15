@@ -1,3 +1,16 @@
+## 3.0.3 (2026-12-15)
+
+### Fix
+
+- don't write arming over a status a force arm's watch saw change
+- count only real status changes during a force arm's watch
+- show arming after a force arm when a refresh still showed disarmed
+- treat a blank arm or Arm Anyway answer as a failure
+- never let a force arm's watch undo a newer orb update
+- show the armed state a force arm's watch saw
+- don't report a force arm as done when it can't be confirmed
+- force arm sends the normal arm, then Arm Anyway
+
 ## 3.0.2 (2026-12-10)
 
 ### Fix
