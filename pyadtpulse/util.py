@@ -8,6 +8,9 @@ from datetime import datetime, timedelta
 from lxml import html
 from yarl import URL
 
+from .const import ADT_LOGIN_URI, ADT_LOGOUT_URI
+from .pulse_connection_properties import PulseConnectionProperties
+
 LOG = logging.getLogger(__name__)
 
 
@@ -24,6 +27,19 @@ def remove_prefix(text: str, prefix: str) -> str:
 
     """
     return text[text.startswith(prefix) and len(prefix) :]
+
+
+def is_signed_out_url(url: URL | str | None) -> bool:
+    """
+    Return True if Pulse answered with its sign-in or sign-out page.
+
+    Pulse redirects a request from an ended session there. Only the part of
+    the URL after the portal version is compared, since the version varies.
+    """
+    if url is None:
+        return False
+    uri = PulseConnectionProperties.split_versioned_url(str(url))[1]
+    return uri.startswith((ADT_LOGIN_URI, ADT_LOGOUT_URI))
 
 
 def handle_response(code: int, url: URL | None, level: int, error_message: str) -> bool:

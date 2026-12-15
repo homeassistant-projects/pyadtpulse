@@ -109,7 +109,16 @@ await site.async_arm_night()
 await site.async_arm_away(force_arm=True)  # arm even with open zones
 ```
 
-Each returns `True` if ADT accepted the command.
+Each returns `True` if ADT accepted the command and `False` if it didn't, for example
+because zones are open and `force_arm` wasn't set.
+
+A force arm works like the portal: it sends a normal arm, and if ADT asks to confirm
+because zones are open, it sends Arm Anyway. Many panels aren't set up to bypass open
+zones, and ADT accepts the command before the panel refuses it, so pyadtpulse then
+watches the portal for up to 20 seconds. If the panel refuses, it raises
+`PulseArmError` (from `pyadtpulse.exceptions`) with ADT's reason in `reason`, such as
+"Unable to arm or disarm. The Security Panel is not configured to bypass open zones
+automatically." An arm command raises `PulseNotLoggedInError` if the session has ended.
 
 ## Verification code (MFA) login
 

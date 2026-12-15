@@ -1,10 +1,123 @@
-<html>
-<!-- Reconstructed from ADTPulseAlarmPanel._arm(), not captured from the portal:
-     the arm/disarm response when a sensor is open, with an error block and the
-     "Arm Anyway" / "Cancel" buttons whose text _arm() strips. -->
-<body>
-<div class="p_armDisarmWrapper"><div class="p_armDisarmErrorText">Back Door is open.</div><span>Arm Anyway</span><span>Cancel</span>
+<!DOCTYPE html>
 
-</div>
+
+
+
+
+
+
+
+
+    
+    
+
+
+<!-- Captured from the ADT Pulse portal, version 31.0.0-39, on 2026-11-30.
+     Request: POST /quickcontrol/armDisarm.jsp -> 200
+     POST fields: href, armstate, arm, sat
+     Sanitized by scripts/capture_to_fixture.py: names, addresses, IDs and tokens are dummy values. -->
+<html id="CHROME" class="vu" lang="en-US">
+    <head>
+        <meta http-equiv="Content-Type" content="text/html; charset=UTF-8" />
+        <link rel="icon" type="image/x-icon" href="/z/branding/adt/31.0.0/favicon.ico">
+        <meta name="viewport" content="width=device-width, maximum-scale=1.0, user-scalable=no"/>
+        <link rel="stylesheet" type="text/css" href="/myhome/31.0.0-39/styles/portal.css" />
+        <link rel="stylesheet" type="text/css" href="/z/branding/adt/31.0.0/styles/portalCustomizable.css" />
+        <script type="text/javascript" src="/myhome/31.0.0-39/icjs/general.js"></script>
+        <script type="text/javascript">g.domain="portal.adtpulse.com";</script>
+        <script type="text/javascript">g.contextPath="/myhome/31.0.0-39";</script>
+        <script type="text/javascript">if (typeof mfaSigninInProgress !== 'undefined') { g.isSessionTimeoutAllowed = false; } else { g.isSessionTimeoutAllowed = true }</script>
+        <script type="text/javascript">g.webApplicationContext="/myhome/31.0.0-39";</script>
+        <script type="text/javascript" src="/myhome/31.0.0-39/appcmn/ic_helper/ic_helper.js"></script>
+        <script type="text/javascript" src="/myhome/31.0.0-39/icjs/ajaxUpdate.js"></script>
+        <script type="text/javascript" src="/myhome/31.0.0-39/icjs/icDialog.js"></script>
+        <script type="text/javascript" src="/myhome/31.0.0-39/icjs/base64.js"></script>
+        
+        <title>
+            ADT Pulse(TM) Interactive Solutions - Arming Away - Test Home
+        </title>
+    </head>
+<body id="popup_window_body" class="p_popupWindowBody" topmargin="0" leftmargin="0" marginheight="0" marginwidth="0"
+        onload=""
+        onunload=""
+        >
+    <div align="center">
+        <div id="popup_shim" class="p_popupHeaderShim" style="position:absolute;left:0px;top:0px;z-index:-10;"></div>
+        <div class="popupCdiv">
+            <div class="popupHeaderL">&nbsp;</div>
+            <div class="popupHeaderC"><span class="p_pageHeaderText"></span></div>
+            <div class="popupHeaderR">
+                
+                    <a class="p_helpIconPopup" title="Access help for this page" href="https://help.adt.com/s/pulse#" target="_blank">
+                        <img src="/myhome/31.0.0-39/images/spacer.gif" alt="" width="16" height="13" border="0" alt="Access help for this page"><span class="p_helpIconText">Help</span>
+                    </a>
+                
+            </div>
+            <div class="floatstop"></div>
+            <div id="p_display_controller">
+            <!-- BEGIN WHITE-BOX RENDER TOP -->
+<table role="none" width="100%" cellpadding="0" border="0" cellspacing="0" class="p_whiteBoxBG">
+    <tr>
+        <td class="p_whiteBoxTopLeft"></td>
+        <td class="p_whiteBoxTopCenter"></td>
+        <td class="p_whiteBoxTopRight"></td>
+    </tr>
+    <tr>
+        <td class="p_whiteBoxMiddleLeft"></td>
+        <td role="none" class="p_whiteBoxMiddleCenter" align="center">
+<!-- END WHITE-BOX RENDER TOP -->
+
+    <div class="p_armDisarmWrapper" style="padding: 15px 0 30px 0;" role="alert"><div style="font-weight:bold;" id="armDisarmMsg">Some sensors are open or reporting motion: Door Front Basement, Window Kitchen<br/><br/><br/></div><div><br/><input type="button" id="arm_button_2" name="arm_button_2" value="Arm Anyway" alt="Arm Anyway" class="p_btn p_btnXnormal" onclick="doSubmit( '/myhome/31.0.0-39/quickcontrol/serv/RunRRACommand?sat=00000000-0000-4000-8000-000000000002&href=rest\/adt\/ui\/client\/security\/setForceArm&armstate=forcearm&arm=away' )" onmouseover="javascript:btnHover(this,'X')" onmouseout="javascript:btnNormal(this,'X')" onmousedown="javascript:btnDown(this,'X')" onmouseup="javascript:btnNormal(this,'X')"  data-fitLabel="shrink"/><style type="text/css">#testSizearm_button_2 {position: absolute; visibility: hidden; height: auto; width: auto; white-space: nowrap; min-width: 0}</style><div id="testSizearm_button_2" class="p_btn p_btnXnormal" >Arm Anyway</div><div/><div><br/><input type="button" id="arm_button_3" name="arm_button_3" value="Cancel" alt="Cancel" class="p_btn p_btnXnormal" onclick="doSubmit( '/myhome/31.0.0-39/quickcontrol/serv/RunRRACommand?sat=00000000-0000-4000-8000-000000000002&href=rest\/adt\/ui\/client\/security\/setCancelProtest' )" onmouseover="javascript:btnHover(this,'X')" onmouseout="javascript:btnNormal(this,'X')" onmousedown="javascript:btnDown(this,'X')" onmouseup="javascript:btnNormal(this,'X')"  data-fitLabel="shrink"/><style type="text/css">#testSizearm_button_3 {position: absolute; visibility: hidden; height: auto; width: auto; white-space: nowrap; min-width: 0}</style><div id="testSizearm_button_3" class="p_btn p_btnXnormal" >Cancel</div><div/></div>
+            <!-- BEGIN WHITE-BOX RENDER BOTTOM -->
+        </td>
+        <td class="p_whiteBoxMiddleRight"></td>
+    </tr>
+    <tr>
+        <td class="p_whiteBoxBotLeft"></td>
+        <td class="p_whiteBoxBotCenter"></td>
+        <td class="p_whiteBoxBotRight"></td>
+    </tr>
+</table>
+<!-- END WHITE-BOX RENDER BOTTOM -->
+
+            </div>
+        </div>
+    </div>
 </body>
 </html>
+
+
+    <script type="text/javascript">
+        var showArmDisarmDialog = 'true';
+        // this function is called by icDialog everytime the DOM is (re-)rendered
+        function myOnDocumentReady() {
+            try {
+              if (showArmDisarmDialog === 'true') {
+                showMe();
+                resizeDialog();
+              } else {
+                closeDialog();
+              }
+            } catch(e) {
+                console.warn('myOnDocumentReady exception '+ e);
+            }
+        }
+
+        function updateContent() {
+            parent.postMessage( {"id":'invoke',"command":'updateContent'}, '*' );
+        }
+
+        function doSubmit( iUrl ) {
+            var requestParts = decodeURIComponent(iUrl).split('?');
+            var requestUrl = requestParts[0];
+            var requestParams = requestParts[1];
+
+            isArmButtonPressed = true; // This is used in general.js file : not to be removed from here
+
+            ajaxpost(requestUrl, function(){
+                updateContent();
+                closeDialog();
+            }, requestParams);
+        }
+    </script>
+
