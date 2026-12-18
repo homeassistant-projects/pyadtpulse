@@ -6,7 +6,6 @@ import asyncio
 import logging
 from random import randint
 from typing import NamedTuple
-from warnings import warn
 
 from lxml import html
 from yarl import URL
@@ -823,21 +822,6 @@ class PyADTPulseAsync:
             logging.INFO, "Error returned from ADT Pulse service check"
         )
         await self._update_site(tree)
-
-    async def wait_for_update(self) -> PulseUpdate:
-        """
-        Wait for update.
-
-        Deprecated: use async_wait_for_update. Kept because hass-adtpulse
-        still calls it; it will be removed in 4.0.
-        """
-        warn(
-            "PyADTPulseAsync.wait_for_update is deprecated and will be removed "
-            "in 4.0, use async_wait_for_update instead",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return await self.async_wait_for_update()
 
     async def async_wait_for_update(self) -> PulseUpdate:
         """

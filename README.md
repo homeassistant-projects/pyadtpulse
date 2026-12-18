@@ -254,6 +254,9 @@ pyadtpulse 4.0 reports failures by raising instead of returning `False` or `None
 `PulseResponseError` is a `PulseConnectionError`, so code that already catches that
 and retries later needs no change for it.
 
+`PyADTPulseAsync.wait_for_update()` and `PulseBackoff.wait_for_backoff()`, deprecated
+in 3.0, are removed. Use `async_wait_for_update()` and `async_wait_for_backoff()`.
+
 ## Upgrading to 3.0
 
 pyadtpulse 3.0 finishes the API cleanup:
@@ -275,8 +278,8 @@ pyadtpulse 3.0 finishes the API cleanup:
   | `PulseQueryManager.query_orb()` | `async_query_orb()` |
   | `PulseConnectionProperties.clear_session()` | `async_clear_session()` |
 
-  `wait_for_update()` and `wait_for_backoff()` still work but raise a
-  `DeprecationWarning`; they will be removed in 4.0.
+  In 3.x, `wait_for_update()` and `wait_for_backoff()` still work but raise a
+  `DeprecationWarning`. 4.0 removes them.
 - The `debug_locks` parameter is removed from `PyADTPulseAsync` and the other
   classes, along with `util.DebugRLock` and `util.set_debug_lock()`. The internal
   threading locks are gone too: the client runs on one event loop, where they never
