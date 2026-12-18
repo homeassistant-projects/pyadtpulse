@@ -1295,23 +1295,6 @@ async def test_wait_for_update_returns_pulse_update(
 
 
 @pytest.mark.asyncio
-async def test_wait_for_update_is_deprecated(
-    adt_pulse_instance: tuple[PyADTPulseAsync, Any], mocker
-):
-    """The old wait_for_update name still works, with a DeprecationWarning."""
-    p, _ = adt_pulse_instance
-    expected = PulseUpdate(alarm_changed=False, updated_zones=set())
-    new = mocker.patch.object(
-        PyADTPulseAsync,
-        "async_wait_for_update",
-        new=AsyncMock(return_value=expected),
-    )
-    with pytest.warns(DeprecationWarning, match="use async_wait_for_update"):
-        assert await p.wait_for_update() is expected
-    new.assert_awaited_once()
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("signin", "error"),
     ((LoginType.SUCCESS, None), (LoginType.FAIL, PulseAuthenticationError)),

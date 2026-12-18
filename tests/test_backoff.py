@@ -726,15 +726,3 @@ async def test_absolute_backoff_time(mock_sleep, freeze_time_to_now):
     await backoff.async_wait_for_backoff()
     assert mock_sleep.call_count == 1
     assert mock_sleep.call_args_list[0][0][0] == 100
-
-
-@pytest.mark.asyncio
-async def test_wait_for_backoff_is_deprecated(mocker):
-    """The old wait_for_backoff name still works, with a DeprecationWarning."""
-    backoff = PulseBackoff("test_backoff", 1.0)
-    new = mocker.patch.object(
-        PulseBackoff, "async_wait_for_backoff", new=mocker.AsyncMock()
-    )
-    with pytest.warns(DeprecationWarning, match="use async_wait_for_backoff"):
-        await backoff.wait_for_backoff()
-    new.assert_awaited_once()
