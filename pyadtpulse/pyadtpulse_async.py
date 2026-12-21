@@ -6,14 +6,12 @@ import asyncio
 import logging
 from random import randint
 from typing import NamedTuple
-from warnings import warn
 
 from lxml import html
 from yarl import URL
 from typeguard import typechecked
 
 from .site import ADTPulseSite
-from .util import handle_response
 from .const import (
     ADT_TIMEOUT_URI,
     DEFAULT_API_HOST,
@@ -24,6 +22,7 @@ from .const import (
     ADT_DEFAULT_KEEPALIVE_INTERVAL,
 )
 from .exceptions import (
+    PulseResponseError,
     PulseMFARequiredError,
     PulseNotLoggedInError,
     PulseAccountLockedError,
@@ -64,6 +63,7 @@ class PyADTPulseAsync:
     __slots__ = (
         "_authentication_properties",
         "_detailed_debug_logging",
+        "_login_future",
         "_pulse_connection",
         "_pulse_connection_properties",
         "_pulse_connection_status",
@@ -138,6 +138,8 @@ class PyADTPulseAsync:
         pc_backoff.reset_backoff()
         self._sync_check_sleeping = asyncio.Event()
         self._updated_zones: set[int] = set()
+        # the login async_login is running, for a second caller to wait on
+        self._login_future: asyncio.Future[None] | None = None
 
     def __repr__(self) -> str:
         """Object representation."""
@@ -200,8 +202,7 @@ class PyADTPulseAsync:
 
                     # fetch zones first, so that we can have the status
                     # updated with _update_alarm_status
-                    if not await new_site.async_fetch_devices(None):
-                        LOG.error("Could not fetch zones from ADT site")
+                    await new_site.async_fetch_devices(None)
                     new_site.alarm_control_panel.update_alarm_from_etree(tree)
                     if new_site.alarm_control_panel.status == ADT_ALARM_UNKNOWN:
                         new_site.gateway.is_online = False
@@ -334,19 +335,12 @@ class PyADTPulseAsync:
                     continue
                 LOG.debug("Resetting timeout")
                 try:
-                    code, response, url = await reset_pulse_cloud_timeout()
-                    if (
-                        not handle_response(
-                            code,
-                            url,
-                            logging.WARNING,
-                            "Could not reset ADT Pulse cloud timeout",
-                        )
-                        or response is None
-                    ):
+                    _, response, _ = await reset_pulse_cloud_timeout()
+                    if response is None:
                         continue
                     await update_gateway_device_if_needed()
                 except (
+                    PulseResponseError,
                     PulseServiceTemporarilyUnavailableError,
                     PulseClientConnectionError,
                     PulseServerConnectionError,
@@ -467,7 +461,9 @@ class PyADTPulseAsync:
                     # passes, so wait for it instead of spinning
                     await ex.backoff.async_wait_for_backoff()
                 continue
-            except PulseNotLoggedInError as ex:
+            except (PulseNotLoggedInError, PulseResponseError) as ex:
+                # PulseResponseError: signed in, but a page read while setting
+                # up the site (such as the device list) came back unusable
                 LOG.log(
                     log_level,
                     "loop login in task %s received exception %s, retrying",
@@ -542,8 +538,9 @@ class PyADTPulseAsync:
         async def handle_no_updates_exist() -> None:
             if have_updates:
                 try:
-                    success = await self.async_update()
+                    await self.async_update()
                 except (
+                    PulseResponseError,
                     PulseClientConnectionError,
                     PulseServerConnectionError,
                     PulseServiceTemporarilyUnavailableError,
@@ -559,9 +556,6 @@ class PyADTPulseAsync:
                     )
                     await self._pulse_connection.async_quick_logout()
                     await self._login_looped(task_name)
-                    return
-                if not success:
-                    LOG.debug("Pulse data update failed in task %s", task_name)
                     return
                 self._set_update_exception(None)
             else:
@@ -621,10 +615,6 @@ class PyADTPulseAsync:
                     await self._pulse_connection.async_quick_logout()
                     await self._login_looped(task_name)
                     continue
-                if not handle_response(
-                    code, url, logging.WARNING, "Error querying ADT sync"
-                ):
-                    continue
                 if response_text is None:
                     LOG.warning("Sync check received no response from ADT Pulse site")
                     continue
@@ -677,7 +667,9 @@ class PyADTPulseAsync:
         """
         Login asynchronously to ADT.
 
-        Returns: None
+        If a login is already running (for example the keepalive task's
+        relogin), wait for it and return or raise as it does, rather than
+        start a second one: Pulse allows one session per account.
 
         Raises:
             PulseClientConnectionError:
@@ -694,18 +686,35 @@ class PyADTPulseAsync:
                 if MFA is required
             PulseNotLoggedInError:
                 if login fails
+            PulseResponseError:
+                if a page read while setting up the site came back unusable
 
         """
-        if self._pulse_connection.login_in_progress:
-            LOG.debug("Login already in progress, returning")
+        running = self._login_future
+        if running is not None and not running.done():
+            LOG.debug("Login already in progress, waiting for it")
+            # shield: a waiter that is cancelled mustn't cancel the login
+            await asyncio.shield(running)
             return
-        LOG.debug(
-            "Authenticating to ADT Pulse cloud service as %s",
-            self._authentication_properties.username,
-        )
-        await self._pulse_connection.async_fetch_version()
-        tree = await self._pulse_connection.async_do_login_query()
-        await self._async_finish_login(tree)
+        future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        # nobody may wait on it: don't warn that its exception went unread
+        future.add_done_callback(lambda f: f.cancelled() or f.exception())
+        self._login_future = future
+        try:
+            LOG.debug(
+                "Authenticating to ADT Pulse cloud service as %s",
+                self._authentication_properties.username,
+            )
+            await self._pulse_connection.async_fetch_version()
+            tree = await self._pulse_connection.async_do_login_query()
+            await self._async_finish_login(tree)
+        except asyncio.CancelledError:
+            future.cancel()
+            raise
+        except BaseException as ex:
+            future.set_exception(ex)
+            raise
+        future.set_result(None)
 
     async def async_request_mfa_code(self, method_id: str | None = None) -> str:
         """
@@ -793,15 +802,17 @@ class PyADTPulseAsync:
             site_id = None
         await self._pulse_connection.async_do_logout_query(site_id)
 
-    async def async_update(self) -> bool:
+    async def async_update(self) -> None:
         """
         Update ADT Pulse data.
 
-        Returns:
-            bool: True if update succeeded.
-
         Raises:
             PulseGatewayOfflineError: if the gateway is offline
+            PulseResponseError: if the orb page is empty or can't be parsed
+            PulseClientConnectionError: if the client cannot connect
+            PulseServerConnectionError: if there is a server error
+            PulseServiceTemporarilyUnavailableError: if the server returns a
+                Retry-After header
 
         """
         LOG.debug("Checking ADT Pulse cloud service for updates")
@@ -810,26 +821,7 @@ class PyADTPulseAsync:
         tree = await self._pulse_connection.async_query_orb(
             logging.INFO, "Error returned from ADT Pulse service check"
         )
-        if tree is not None:
-            await self._update_site(tree)
-            return True
-
-        return False
-
-    async def wait_for_update(self) -> PulseUpdate:
-        """
-        Wait for update.
-
-        Deprecated: use async_wait_for_update. Kept because hass-adtpulse
-        still calls it; it will be removed in 4.0.
-        """
-        warn(
-            "PyADTPulseAsync.wait_for_update is deprecated and will be removed "
-            "in 4.0, use async_wait_for_update instead",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return await self.async_wait_for_update()
+        await self._update_site(tree)
 
     async def async_wait_for_update(self) -> PulseUpdate:
         """

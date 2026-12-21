@@ -1,19 +1,25 @@
 """Unit tests for the ADTPulseGateway class and its related functionality."""
 
 import time
+import logging
 from ipaddress import IPv4Address
 
 import pytest
+from yarl import URL
 from aioresponses import aioresponses
 
 from pyadtpulse.site import ADTPulseSite
+from pyadtpulse.util import make_etree
 from pyadtpulse.const import (
+    ADT_SYSTEM_URI,
     ADT_GATEWAY_URI,
+    DEFAULT_API_HOST,
     ADT_GATEWAY_STRING,
     ADT_DEFAULT_POLL_INTERVAL,
     ADT_GATEWAY_MAX_OFFLINE_POLL_INTERVAL,
 )
 from pyadtpulse.gateway import ADTPulseGateway
+from pyadtpulse.exceptions import PulseResponseError
 from pyadtpulse.pulse_connection import PulseConnection
 from pyadtpulse.pulse_connection_status import PulseConnectionStatus
 from pyadtpulse.pulse_authentication_properties import PulseAuthenticationProperties
@@ -441,3 +447,32 @@ async def test_gateway_page_cellular(gateway_site, get_mocked_url, read_file):
     assert gateway.cellular_connection_status == "Active"
     assert gateway.cellular_connection_signal_strength == -71.0
     assert gateway.device_lan_mac is None
+
+
+@pytest.mark.parametrize("body", (None, "", "  \n "), ids=("none", "empty", "blank"))
+def test_make_etree_raises_on_empty_body(body):
+    """make_etree raises PulseResponseError, never returns None or ParserError."""
+    with pytest.raises(PulseResponseError, match="empty response"):
+        make_etree(200, body, URL(DEFAULT_API_HOST), logging.DEBUG, "test page")
+
+
+@pytest.mark.asyncio
+async def test_set_device_raises_on_empty_page(gateway_site, get_mocked_url):
+    """An empty gateway page raises instead of leaving the attributes unset."""
+    with aioresponses() as responses:
+        responses.get(
+            get_mocked_url(ADT_GATEWAY_URI), body="", content_type="text/html"
+        )
+        with pytest.raises(PulseResponseError):
+            await gateway_site.async_set_device(ADT_GATEWAY_STRING)
+    await gateway_site._pulse_connection._connection_properties.async_clear_session()
+
+
+@pytest.mark.asyncio
+async def test_fetch_devices_raises_on_empty_system_page(gateway_site, get_mocked_url):
+    """An empty system page raises instead of returning False."""
+    with aioresponses() as responses:
+        responses.get(get_mocked_url(ADT_SYSTEM_URI), body="", content_type="text/html")
+        with pytest.raises(PulseResponseError):
+            await gateway_site.async_fetch_devices(None)
+    await gateway_site._pulse_connection._connection_properties.async_clear_session()
