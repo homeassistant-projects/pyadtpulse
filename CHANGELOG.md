@@ -1,3 +1,23 @@
+## 4.0.0 (2026-12-21)
+
+### BREAKING CHANGE
+
+- PyADTPulseAsync.wait_for_update() and
+PulseBackoff.wait_for_backoff() are removed. Use async_wait_for_update()
+and async_wait_for_backoff().
+- ADTPulseSite.async_arm_home/away/night, async_disarm,
+async_fetch_devices and PyADTPulseAsync.async_update return None instead
+of True and raise instead of returning False. util.handle_response is
+removed and util.make_etree never returns None.
+
+### Feat
+
+- raise errors instead of returning False
+
+### Refactor
+
+- remove deprecated wait_for_* methods
+
 ## 3.0.3 (2026-12-15)
 
 ### Fix
