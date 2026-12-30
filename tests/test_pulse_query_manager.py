@@ -6,7 +6,6 @@ which handles API version fetching, query retries, and connection error handling
 """
 
 import time
-import asyncio
 import logging
 from typing import Any, cast
 from datetime import timedelta
@@ -380,7 +379,7 @@ async def run_query_exception_test(
         (client_exceptions.ServerConnectionError, PulseServerConnectionError),
         (client_exceptions.ConnectionTimeoutError, PulseServerConnectionError),
         (client_exceptions.SocketTimeoutError, PulseServerConnectionError),
-        (asyncio.TimeoutError, PulseServerConnectionError),
+        (TimeoutError, PulseServerConnectionError),
     ),
 )
 async def test_async_query_exceptions(
@@ -565,16 +564,11 @@ async def test_auth_wait_timeout_raises_not_logged_in(
     mocked_server_responses: aioresponses,
     get_mocked_connection_properties: PulseConnectionProperties,
 ):
-    """
-    Timing out waiting for login raises PulseNotLoggedInError.
-
-    asyncio.wait_for raises asyncio.TimeoutError, which is not TimeoutError
-    before Python 3.11.
-    """
+    """Timing out waiting for login raises PulseNotLoggedInError."""
 
     async def timed_out(coro, _timeout):
         coro.close()
-        raise asyncio.TimeoutError
+        raise TimeoutError
 
     mocker.patch("pyadtpulse.pulse_query_manager.wait_for", side_effect=timed_out)
     s = PulseConnectionStatus()
@@ -588,12 +582,12 @@ async def test_auth_wait_timeout_raises_not_logged_in(
 
 @pytest.mark.asyncio
 async def test_fetch_version_asyncio_timeout():
-    """An asyncio.TimeoutError fetching the version maps to a Pulse error."""
+    """A TimeoutError fetching the version maps to a Pulse error."""
     s = PulseConnectionStatus()
     cp = PulseConnectionProperties(DEFAULT_API_HOST)
     p = PulseQueryManager(s, cp)
     with aioresponses() as m:
-        m.get(DEFAULT_API_HOST, exception=asyncio.TimeoutError())
+        m.get(DEFAULT_API_HOST, exception=TimeoutError())
         with pytest.raises(PulseServerConnectionError):
             await p.async_fetch_version()
     assert s.get_backoff().backoff_count == 1

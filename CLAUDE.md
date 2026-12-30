@@ -27,10 +27,9 @@ uv run cz bump --dry-run --yes                  # preview the next automatic rel
 There is no mypy and no coverage tooling. Runtime type checks come from
 typeguard's `@typechecked`, which the code uses widely.
 
-CI (`.github/workflows/`) runs the tests on Python 3.10 to 3.14, plus ruff
+CI (`.github/workflows/`) runs the tests on Python 3.11 to 3.14, plus ruff
 (`validate.yaml`), whose `S` rules are Bandit's security checks. Code must keep
-working on 3.10: for example, catch `asyncio.TimeoutError` as well as
-`TimeoutError`.
+working on 3.11.
 
 ## Layout
 

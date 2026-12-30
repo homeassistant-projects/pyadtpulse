@@ -34,7 +34,7 @@ logging in repeatedly.
 pip install pyadtpulse
 ```
 
-pyadtpulse needs Python 3.10 or newer.
+pyadtpulse needs Python 3.11 or newer.
 
 ## Usage
 

@@ -8,7 +8,7 @@ Welcome! This guide explains how to set up a local development environment for c
 
 Before you start, ensure you have installed:
 
-- Python 3.10 or newer (the version in `.python-version` is what uv installs by default)
+- Python 3.11 or newer (the version in `.python-version` is what uv installs by default)
 - Git
 - [`uv`](https://github.com/astral-sh/uv) 0.9.17 or newer
 

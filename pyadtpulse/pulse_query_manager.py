@@ -1,11 +1,10 @@
 """Pulse Query Manager."""
 
-import asyncio
 from http import HTTPStatus
 from time import time
 from asyncio import wait_for
 from logging import getLogger
-from datetime import timezone
+from datetime import UTC
 from email.utils import parsedate_to_datetime
 
 from lxml import html
@@ -146,7 +145,7 @@ class PulseQueryManager:
             except (TypeError, ValueError, IndexError):
                 return None
             if retry_date.tzinfo is None:
-                retry_date = retry_date.replace(tzinfo=timezone.utc)
+                retry_date = retry_date.replace(tzinfo=UTC)
             return int(retry_date.timestamp())
 
         if return_value[0] in (
@@ -181,8 +180,7 @@ class PulseQueryManager:
         """
         # isinstance, so that aiohttp's subclasses (ConnectionTimeoutError,
         # SocketTimeoutError, ...) are covered too
-        # asyncio.TimeoutError is a separate class before Python 3.11
-        if isinstance(e, (ServerConnectionError, TimeoutError, asyncio.TimeoutError)):
+        if isinstance(e, (ServerConnectionError, TimeoutError)):
             raise PulseServerConnectionError(
                 str(e), self._connection_status.get_backoff()
             )
@@ -312,8 +310,7 @@ class PulseQueryManager:
                             self._connection_status.authenticated_flag.wait(),
                             ADT_DEFAULT_LOGIN_TIMEOUT,
                         )
-                    # asyncio.TimeoutError is a separate class before Python 3.11
-                    except (TimeoutError, asyncio.TimeoutError) as ex:
+                    except TimeoutError as ex:
                         LOG.warning(
                             "%s for %s timed out waiting for authenticated flag to be set",  # noqa: E501
                             method,
@@ -373,7 +370,7 @@ class PulseQueryManager:
                     self._handle_network_errors(ex)
                 query_backoff.increment_backoff()
                 continue
-            except (TimeoutError, asyncio.TimeoutError) as ex:
+            except TimeoutError as ex:
                 if retry == max_retries:
                     LOG.debug("Exceeded max retries of %d, giving up", max_retries)
                     raise PulseServerConnectionError(
@@ -461,8 +458,7 @@ class PulseQueryManager:
                 exc_info=True,
             )
             self._handle_network_errors(ex)
-        # asyncio.TimeoutError is a separate class before Python 3.11
-        except (TimeoutError, asyncio.TimeoutError) as ex:
+        except TimeoutError as ex:
             LOG.error(
                 "Timeout occurred determining Pulse API version %s",
                 ex.args,

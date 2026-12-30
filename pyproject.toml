@@ -17,13 +17,12 @@ classifiers = [
     "Operating System :: OS Independent",
 
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: 3.14",
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "aiohttp>=3.12.14",
     "aiohttp-fast-zlib[zlib-ng]>=0.3.0",
@@ -37,7 +36,7 @@ dependencies = [
 [dependency-groups]
 dev = [
     # Exact pin: the release job in pypi-publish.yml runs this same version.
-    "commitizen==4.21.0",
+    "commitizen==4.21.2",
     "deptry>=0.25.1",
     "pre-commit>=4.2.0",
     # Exact pin: ruff-action in the Validate workflow installs this version.
@@ -85,7 +84,7 @@ module-root = ""
 [tool.ruff]
 line-length = 88                # Matches black
 show-fixes = true
-target-version = "py310"
+target-version = "py311"
 
 [tool.ruff.format]
 docstring-code-format = true
