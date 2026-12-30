@@ -6,7 +6,6 @@ This is the main interface to the http functions to access ADT Pulse.
 
 import re
 import json
-import asyncio
 import logging
 import secrets
 from http import HTTPStatus
@@ -347,8 +346,7 @@ class PulseConnection(PulseQueryManager):
                 status = response.status
                 text = await response.text()
                 retry_header = response.headers.get("Retry-After")
-        # asyncio.TimeoutError is a separate class before Python 3.11
-        except (ClientError, asyncio.TimeoutError, UnicodeDecodeError) as ex:
+        except (TimeoutError, ClientError, UnicodeDecodeError) as ex:
             raise PulseServerConnectionError(
                 f"MFA command {href} failed: {ex}",
                 self._connection_status.get_backoff(),

@@ -1105,7 +1105,7 @@ async def test_wait_for_update_consumes_pending_exception(
     with pytest.raises(PulseServerConnectionError):
         await p.async_wait_for_update()
     assert p._update_exception is None
-    with pytest.raises((asyncio.TimeoutError, TimeoutError)):
+    with pytest.raises(TimeoutError):
         await asyncio.wait_for(p.async_wait_for_update(), 0.2)
     await p.async_logout()
 

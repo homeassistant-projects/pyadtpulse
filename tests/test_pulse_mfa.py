@@ -2,7 +2,6 @@
 
 import json
 import time
-import asyncio
 import logging
 
 import pytest
@@ -337,9 +336,7 @@ async def test_mfa_login_when_trust_times_out(
         {"code": 0, "detail": X_TOKEN},
         method="POST",
     )
-    mocked.add(
-        _proxy(get_mocked_url, TRUST_HREF), "POST", exception=asyncio.TimeoutError()
-    )
+    mocked.add(_proxy(get_mocked_url, TRUST_HREF), "POST", exception=TimeoutError())
     add_custom_response(
         mocked,
         read_file,
