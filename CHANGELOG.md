@@ -1,3 +1,9 @@
+## 4.1.0 (2026-12-30)
+
+### Feat
+
+- require Python 3.11 or newer
+
 ## 4.0.0 (2026-12-21)
 
 ### BREAKING CHANGE
