@@ -48,6 +48,11 @@ ALARM_POSSIBLE_STATUS_MAP = {
     "Armed Night": (ADT_ALARM_NIGHT, ADT_ALARM_DISARMING),
 }
 
+# What Pulse shows once an alarm is over, until the panel is disarmed again
+UNCLEARED_ALARM = "Uncleared Alarm"
+# Never reported: showing a silent alarm could give away whoever raised it
+SILENT_ALARMS = ("silent panic alarm",)
+
 ADT_ARM_DISARM_TIMEOUT: float = 20
 
 # After Arm Anyway, Pulse answers at once, but the panel's refusal shows up
@@ -86,6 +91,31 @@ def _orb_status_text(tree: html.HtmlElement) -> str:
     return "" if span is None else span.text_content().strip()
 
 
+def _read_alarm_text(tree: html.HtmlElement) -> str | None:
+    """
+    Return the alarm an orb or summary page shows, such as "BURGLARY ALARM".
+
+    Pulse puts it beside the status: "Armed Away. BURGLARY ALARM.". Any phrase
+    ending in "alarm" counts, so an alarm worded in a way not seen before is
+    still found. One that is going off comes before "Uncleared Alarm".
+    """
+    summary = tree.find(".//div[@id='divOrbTextSummary']")
+    if summary is None:
+        summary = tree.find(".//span[@class='p_boldNormalTextLarge']")
+    if summary is None:
+        return None
+    uncleared = None
+    for part in re.split(r"[.,\n]", summary.text_content()):
+        phrase = " ".join(part.split())
+        lowered = phrase.lower()
+        if not lowered.endswith(" alarm") or lowered in SILENT_ALARMS:
+            continue
+        if lowered != UNCLEARED_ALARM.lower():
+            return phrase
+        uncleared = phrase
+    return uncleared
+
+
 def _arm_anyway_request(
     wrapper: html.HtmlElement,
 ) -> tuple[str, dict[str, str]] | None:
@@ -122,6 +152,7 @@ class ADTPulseAlarmPanel:
     online: bool = True
     _is_force_armed: bool = False
     _last_arm_disarm: int = field(default_factory=lambda: int(time()))
+    _alarm_text: str | None = field(default=None, init=False)
 
     @property
     def status(self) -> str:
@@ -146,6 +177,22 @@ class ADTPulseAlarmPanel:
         if new_status not in ALARM_STATUSES:
             raise ValueError(f"Alarm status must be one of {ALARM_STATUSES}")
         self._status = new_status
+
+    @property
+    def alarm_text(self) -> str | None:
+        """
+        Get the alarm Pulse shows beside the status.
+
+        It doesn't affect the status: a panel that is armed away stays "away"
+        while its alarm goes off. A silent panic alarm is never reported. If
+        Pulse loses contact with the panel, this keeps the last known alarm.
+
+        Returns:
+            str | None: Pulse's text, such as "BURGLARY ALARM", or "Uncleared
+                Alarm" once it is over but not cleared. None without an alarm
+
+        """
+        return self._alarm_text
 
     @property
     def is_away(self) -> bool:
@@ -544,7 +591,7 @@ class ADTPulseAlarmPanel:
     @typechecked
     def update_alarm_from_etree(self, summary_html_etree: html.HtmlElement) -> None:
         """
-        Update the alarm status extracted from the provided lxml etree.
+        Update the alarm status and text from the provided lxml etree.
 
         Args:
             summary_html_etree: html.HtmlElement: the parsed response tree.
@@ -559,7 +606,7 @@ class ADTPulseAlarmPanel:
             self._status_changes += 1
 
     def _update_alarm_from_etree(self, summary_html_etree: html.HtmlElement) -> None:
-        """Set the status from a parsed orb or summary page."""
+        """Set the status and alarm text from a parsed orb or summary page."""
         LOG.debug("Updating alarm status")
         value = summary_html_etree.find(
             path=".//span[@class='p_boldNormalTextLarge']",
@@ -586,6 +633,12 @@ class ADTPulseAlarmPanel:
                         self._status = possible_statuses[0]
                         self._last_arm_disarm = last_updated
                     break
+
+        alarm_text = _read_alarm_text(summary_html_etree)
+        # a page without the panel's status can't say that an alarm is over
+        if alarm_text != self._alarm_text and (alarm_text or status_found):
+            LOG.info("Alarm text changed to %s", alarm_text)
+            self._alarm_text = alarm_text
 
         if not status_found:
             if value is None:

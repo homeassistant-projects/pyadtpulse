@@ -72,7 +72,8 @@ async def main() -> None:
         while True:
             alarm_changed, zone_ids = await adt.async_wait_for_update()
             if alarm_changed:
-                print("Alarm is now", site.alarm_control_panel.status)
+                panel = site.alarm_control_panel
+                print("Alarm is now", panel.status, panel.alarm_text or "")
             for zone_id in zone_ids:
                 zone = site.zones_as_dict[zone_id]
                 print(zone.name, "is now", zone.state)
@@ -93,10 +94,16 @@ asyncio.run(main())
 - `site.alarm_control_panel.status` is one of `"off"`, `"away"`, `"stay"`, `"night"`,
   `"arming"`, `"disarming"` or `"unknown"`. The panel also has `is_disarmed`, `is_away`,
   `is_home`, `is_armed_night`, `is_force_armed`, `is_arming` and `is_disarming`.
-- `async_wait_for_update()` waits until ADT reports a change and returns whether the alarm state
-  changed, plus the ids of the zones that did. It raises the error the background tasks
-  hit, for example `PulseGatewayOfflineError` or `PulseNotLoggedInError`; call
-  `async_login()` again after a `PulseNotLoggedInError`.
+- `site.alarm_control_panel.alarm_text` is the alarm Pulse shows beside the status, such as
+  `"BURGLARY ALARM"`, or `None`. The status doesn't change when an alarm goes off. After
+  the panel is disarmed it is `"Uncleared Alarm"` until it is disarmed once more. If Pulse
+  loses contact with the panel, the last known alarm stays. A silent panic alarm is left
+  out on purpose. Pulse can be late or miss an alarm, so don't rely on this in place of
+  ADT's own monitoring.
+- `async_wait_for_update()` waits until ADT reports a change and returns whether the alarm's
+  status or `alarm_text` changed, plus the ids of the zones that did. It raises the error
+  the background tasks hit, for example `PulseGatewayOfflineError` or
+  `PulseNotLoggedInError`; call `async_login()` again after a `PulseNotLoggedInError`.
 - `adt.is_connected` says whether the client currently has a working session.
 
 To arm or disarm the site:
