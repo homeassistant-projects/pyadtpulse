@@ -1294,6 +1294,128 @@ async def test_wait_for_update_returns_pulse_update(
     assert (alarm_changed, zones) == (False, {1})
 
 
+def alarm_page(
+    read_file: Callable[..., str], sensors: str, page: str = "orb.html"
+) -> html.HtmlElement:
+    """Return a saved disarmed page with another text beside the status."""
+    tree = html.fromstring(read_file(page))
+    tree.find(".//span[@id='spanOrbSensorStatusText']").text = sensors
+    return tree
+
+
+@pytest.fixture
+def next_update(mocker):
+    """Return a function that gives a client an orb and returns the PulseUpdate.
+
+    With waiting=False the orb is read before async_wait_for_update() is
+    called, as when the caller was still busy with the previous update.
+    """
+
+    async def _next_update(
+        p: PyADTPulseAsync, orb: html.HtmlElement, waiting: bool = True
+    ) -> PulseUpdate:
+        mocker.patch.object(
+            PulseConnection, "async_query_orb", new=AsyncMock(return_value=orb)
+        )
+        # stand in for the sync check task, which calls async_update()
+        idle = asyncio.Event()
+        p._sync_task = asyncio.create_task(idle.wait())
+        try:
+            if not waiting:
+                await p.async_update()
+                p._set_update_exception(None)
+            wait = asyncio.create_task(p.async_wait_for_update())
+            await asyncio.sleep(0.01)
+            if waiting:
+                assert not wait.done()
+                await p.async_update()
+                p._set_update_exception(None)
+            return await asyncio.wait_for(wait, 5)
+        finally:
+            idle.set()
+            await p._sync_task
+            p._sync_task = None
+
+    return _next_update
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("waiting", [True, False])
+async def test_wait_for_update_reports_alarm_text(
+    adt_pulse_instance: tuple[PyADTPulseAsync, Any],
+    next_update,
+    read_file: Callable[..., str],
+    waiting: bool,
+):
+    """A new alarm text sets alarm_changed once, though the status is the same."""
+    p, _ = adt_pulse_instance
+    seen = []
+    for sensors in (
+        "All Quiet.",
+        "FIRE ALARM.",
+        "FIRE ALARM.",
+        "Uncleared Alarm.",
+        "All Quiet.",
+    ):
+        update = await next_update(p, alarm_page(read_file, sensors), waiting)
+        panel = p.site.alarm_control_panel
+        assert panel.is_disarmed
+        seen.append((panel.alarm_text, update.alarm_changed))
+    assert seen == [
+        (None, False),
+        ("FIRE ALARM", True),
+        ("FIRE ALARM", False),
+        ("Uncleared Alarm", True),
+        (None, True),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_wait_for_update_reports_alarm_text_after_error(
+    adt_pulse_instance: tuple[PyADTPulseAsync, Any],
+    next_update,
+    read_file: Callable[..., str],
+):
+    """An alarm that an error kept from being reported is in the next update."""
+    p, _ = adt_pulse_instance
+    p.site.alarm_control_panel.update_alarm_from_etree(
+        alarm_page(read_file, "FIRE ALARM.")
+    )
+    p._set_update_exception(PulseGatewayOfflineError(p.site.gateway.backoff))
+    with pytest.raises(PulseGatewayOfflineError):
+        await p.async_wait_for_update()
+    update = await next_update(p, alarm_page(read_file, "FIRE ALARM."))
+    assert update.alarm_changed is True
+
+
+@pytest.mark.asyncio
+async def test_alarm_text_at_login_is_not_a_change(
+    mocker,
+    mocked_server_responses: aioresponses,
+    next_update,
+    read_file: Callable[..., str],
+):
+    """An alarm already showing at login isn't reported, but its end is."""
+    p = PyADTPulseAsync("testuser@example.com", "testpassword", "testfingerprint")
+
+    async def login_query() -> html.HtmlElement:
+        p._pulse_connection._login_succeeded()
+        return alarm_page(read_file, "FIRE ALARM.", "summary.html")
+
+    mocker.patch.object(
+        PulseConnection, "async_do_login_query", new=AsyncMock(side_effect=login_query)
+    )
+    await p.async_login()
+    try:
+        assert p.site.alarm_control_panel.alarm_text == "FIRE ALARM"
+        update = await next_update(p, alarm_page(read_file, "FIRE ALARM."))
+        assert update.alarm_changed is False
+        update = await next_update(p, alarm_page(read_file, "All Quiet."), False)
+        assert update.alarm_changed is True
+    finally:
+        await p._cancel_task(p._timeout_task)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("signin", "error"),

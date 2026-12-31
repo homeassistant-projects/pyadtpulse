@@ -125,6 +125,96 @@ def test_update_keeps_transition_until_timeout():
 
 
 # ---------------------------------------------------------------------------
+# alarm_text
+# ---------------------------------------------------------------------------
+
+
+def alarm_orb(
+    read_file, status: str, sensors: str, notes: str = "", page: str = "orb.html"
+) -> html.HtmlElement:
+    """Return a saved page with other status texts.
+
+    No page was captured during an alarm. The alarm texts used here come from
+    the source of homebridge-adt-pulse.
+    """
+    tree = html.fromstring(read_file(page))
+    tree.find(".//span[@id='spanOrbStatusText']").text = status
+    tree.find(".//span[@id='spanOrbSensorStatusText']").text = sensors
+    if notes:
+        div = html.fromstring(f"<div>{notes}</div>")
+        tree.find(".//div[@id='divOrbTextSummary']").append(div)
+    return tree
+
+
+@pytest.mark.parametrize("page", ["orb.html", "orb_armed_away.html", "summary.html"])
+@pytest.mark.parametrize(
+    ("status", "sensors", "notes", "expected"),
+    [
+        ("Disarmed.", "All Quiet.", "", None),
+        ("Armed Away.", "1 Sensor Open.", "", None),
+        ("Armed Away.", "BURGLARY ALARM.", "", "BURGLARY ALARM"),
+        ("Armed Stay.", "2 Sensors Open, FIRE ALARM.", "", "FIRE ALARM"),
+        ("Disarmed.", "Carbon Monoxide Alarm.", "", "Carbon Monoxide Alarm"),
+        ("Disarmed.", "Uncleared Alarm.", "", "Uncleared Alarm"),
+        ("Armed Away.", "All Quiet.", "EXIT FAULT ALARM", "EXIT FAULT ALARM"),
+        # an active alarm comes before one that is over
+        ("Disarmed.", "Uncleared Alarm, WATER ALARM.", "", "WATER ALARM"),
+        # never shown, so that it can't give away whoever raised it
+        ("Disarmed.", "SILENT PANIC ALARM.", "", None),
+        ("Armed Away.", "SILENT PANIC ALARM, FIRE ALARM.", "", "FIRE ALARM"),
+    ],
+)
+def test_alarm_text(read_file, page, status, sensors, notes, expected):
+    """Any phrase ending in "alarm" beside the status is the alarm text."""
+    panel = ADTPulseAlarmPanel()
+    panel.update_alarm_from_etree(alarm_orb(read_file, status, sensors, notes, page))
+    assert panel.alarm_text == expected
+
+
+def test_alarm_text_leaves_status_alone(read_file):
+    """An alarm doesn't change whether the panel is armed."""
+    panel = ADTPulseAlarmPanel()
+    assert panel.alarm_text is None
+    panel.update_alarm_from_etree(alarm_orb(read_file, "Armed Away.", "FIRE ALARM."))
+    assert panel.status == ADT_ALARM_AWAY
+
+
+def test_alarm_text_without_summary_div():
+    """The status span is enough when the page has no divOrbTextSummary."""
+    panel = ADTPulseAlarmPanel()
+    panel.update_alarm_from_etree(status_page("Armed Away. BURGLARY ALARM."))
+    assert panel.alarm_text == "BURGLARY ALARM"
+
+
+@pytest.mark.parametrize(
+    "page", ["orb_gateway_offline.html", "summary_gateway_offline.html"]
+)
+def test_losing_contact_does_not_end_an_alarm(read_file, page):
+    """Only a page that gives the panel's status can say the alarm is over."""
+    panel = ADTPulseAlarmPanel()
+    panel.update_alarm_from_etree(
+        alarm_orb(read_file, "Armed Away.", "BURGLARY ALARM.")
+    )
+    panel.update_alarm_from_etree(html.fromstring(read_file(page)))
+    assert panel.status == ADT_ALARM_UNKNOWN
+    assert panel.alarm_text == "BURGLARY ALARM"
+
+    panel.update_alarm_from_etree(html.fromstring(read_file("not_signed_in.html")))
+    assert panel.alarm_text == "BURGLARY ALARM"
+
+    panel.update_alarm_from_etree(html.fromstring(read_file("orb.html")))
+    assert panel.alarm_text is None
+
+
+def test_alarm_text_with_unknown_status(read_file):
+    """An alarm still shows when the status beside it isn't recognized."""
+    panel = ADTPulseAlarmPanel()
+    panel.update_alarm_from_etree(alarm_orb(read_file, "Something New.", "FIRE ALARM."))
+    assert panel.status == ADT_ALARM_UNKNOWN
+    assert panel.alarm_text == "FIRE ALARM"
+
+
+# ---------------------------------------------------------------------------
 # per-instance fields and state properties
 # ---------------------------------------------------------------------------
 
